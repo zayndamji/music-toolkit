@@ -21,6 +21,9 @@ from . import __version__
 from .errors import InputError
 
 COMMAND_MODULES = (
+    "musictoolkit.analysis.profile",
+    "musictoolkit.analysis.stems",
+    "musictoolkit.analysis.timeline",
     "musictoolkit.notation.melody_text",
 )
 

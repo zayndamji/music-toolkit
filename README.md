@@ -36,6 +36,9 @@ musictoolkit text-to-musicxml head.txt      # a typed melody to MusicXML
 
 | Command | What it does |
 |---|---|
+| `analyze-profile` | Measures a track's average profile: tempo, swing, bar 1, onsets per band on 6 steps a beat, band balance, loudness per form bar, how busy, varied, loud and wide each band is |
+| `analyze-timeline` | Follows a track bar by bar on a drift-corrected grid: variety, timing spread, swing and accents per chorus, cymbals, comping register, fills, crashes, and the per-bar energy arc |
+| `analyze-stems` | Measures a band's structure from its stems: kick, snare, ride, piano and bass per bar, comping spells, how the ride and piano repeat, snare answering piano |
 | `text-to-musicxml` | Writes a melody typed in a short text format (notes, chords, sections, triplets to 32nd triplets, two voices) as MusicXML |
 
 As a library:
