@@ -29,7 +29,14 @@ Model weights download on first use or by the command that needs them. They are 
 ```bash
 musictoolkit --help
 musictoolkit <command> --help
+musictoolkit text-to-musicxml head.txt      # a typed melody to MusicXML
 ```
+
+`python -m musictoolkit` works the same. Every command takes its inputs as arguments and writes its output to `-o`, by default next to the input. Settings are long flags with defaults, never environment variables. A problem with the input stops the command with a one-line message.
+
+| Command | What it does |
+|---|---|
+| `text-to-musicxml` | Writes a melody typed in a short text format (notes, chords, sections, triplets to 32nd triplets, two voices) as MusicXML |
 
 As a library:
 
