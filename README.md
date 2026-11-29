@@ -31,6 +31,18 @@ musictoolkit --help
 musictoolkit <command> --help
 ```
 
+As a library:
+
+```python
+from musictoolkit.core import audio, spectrum, peaks, grid
+
+x = audio.decode("take.wav", 22050)
+S, freqs = spectrum.stft_magnitude(x, 22050, 1024, 128)
+env = spectrum.band_flux(S, freqs, 6000, 11000)      # cymbal onsets
+hits = peaks.mean_std_peaks(env)
+beat = grid.BeatGrid.read("beats.json").beat_of(12.5)
+```
+
 ## Modules
 
 | Module | What it does |
