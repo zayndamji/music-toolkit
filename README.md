@@ -1,0 +1,52 @@
+# musictoolkit
+
+Command-line tools and a Python library for analyzing, transcribing and notating music from recordings.
+
+musictoolkit takes a recording apart and writes down what was played. It separates the instruments, finds the beat grid, transcribes a soloist's line and the bass and drums, measures how a band plays bar by bar, and writes the result as MusicXML. Every tool takes the meter, form and key from a chart, so none is tied to one song or style.
+
+This is an early version: the modules below are being filled in, and `musictoolkit --help` lists the commands available.
+
+## Install
+
+Needs Python 3.12 and ffmpeg. From a clone of this repo:
+
+```bash
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -e ".[analysis]"
+```
+
+Add extras for the heavier tools: `separate` (Demucs), `roformer` (BS-Roformer-SW for bass and drums), `transcribe` (note models). The two note-model packages install on their own, without their dependencies (basic-pitch's do not build on Python 3.12; it runs on onnxruntime):
+
+```bash
+.venv/bin/python -m pip install -e ".[transcribe]"
+.venv/bin/python -m pip install --no-deps piano_transcription_inference==0.0.6 basic-pitch==0.4.0
+```
+
+Model weights download on first use or by the command that needs them. They are never part of this repo.
+
+## Use
+
+```bash
+musictoolkit --help
+musictoolkit <command> --help
+```
+
+## Modules
+
+| Module | What it does |
+|---|---|
+| `core` | Audio decoding, spectra and onsets, the layout chart, note spelling, file formats |
+| `separate` | Isolates the piano, bass and drums from a recording |
+| `notes` | Runs note models on a stem and picks one melodic line out of their notes |
+| `rhythm` | Beat tracking, finding beat 1, re-anchoring grids, ritardando endings |
+| `harmony` | Chord symbols, chord tones, key estimates, chord-tone fits against audio |
+| `notation` | Quantizes a line to the beat grid, turns a short text format into MusicXML |
+| `parts` | A bass line from pitch tracking, drum hits classified by sound |
+| `analysis` | Tempo, swing, onset profiles, and how a performance changes bar by bar |
+| `review` | Bar-by-bar evidence, transcription diffs, coverage of a stem's attacks |
+
+## Development
+
+```bash
+.venv/bin/python -m unittest discover -s tests
+```

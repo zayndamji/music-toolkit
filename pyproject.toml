@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "musictoolkit"
+version = "0.1.0"
+description = "Command-line tools and a Python library for analyzing, transcribing and notating music from recordings"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = ["numpy>=2"]
+
+[project.optional-dependencies]
+# Whole-track analysis, beat grids, pitch tracking.
+analysis = ["librosa>=1.0", "scipy"]
+# Stem separation with Demucs.
+separate = ["torch", "demucs>=4.1", "soundfile", "lameenc"]
+# BS-Roformer-SW for the cleanest bass and drums stems.
+roformer = ["audio-separator[cpu]>=0.48", "onnxruntime"]
+# Note models. piano_transcription_inference and basic-pitch install separately with --no-deps (README).
+transcribe = ["librosa>=1.0", "torch", "torchlibrosa", "mido", "onnxruntime", "pretty_midi", "resampy", "soundfile"]
+
+[project.scripts]
+musictoolkit = "musictoolkit.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

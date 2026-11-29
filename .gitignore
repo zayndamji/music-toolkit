@@ -1,0 +1,26 @@
+# Environments and builds
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Audio, model weights and downloaded models never go in git
+*.wav
+*.mp3
+*.flac
+*.m4a
+*.mp4
+*.webm
+*.ogg
+*.aiff
+*.pth
+*.ckpt
+models/
+weights/
+output/
+
+# macOS
+.DS_Store
+._*
