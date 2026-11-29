@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "musictoolkit"
-version = "0.1.0"
+version = "0.2.0"
 description = "Command-line tools and a Python library for analyzing, transcribing and notating music from recordings"
 readme = "README.md"
 requires-python = ">=3.12"

@@ -82,7 +82,7 @@ class Layout:
         return k, b - self.downbeat(k)
 
     def chords(self, k):
-        """[(beat, symbol)] of section bar k, as the site lays a bar out."""
+        """[(beat, symbol)] of section bar k, as a chart lays a bar out."""
         return bar_chords(self.bar_text(k), self.beats)
 
     def chord_at(self, k, beat):
@@ -95,7 +95,7 @@ class Layout:
 
 
 def bar_chords(text, beats):
-    """[(beat, symbol)] for a bar's text in the site's format: one chord for the bar, one token per beat ("/" holds
+    """[(beat, symbol)] for a bar's text in the chart format: one chord for the bar, one token per beat ("/" holds
     the chord before), two chords split the bar (3+2 in 5/4), or "%" for the bar before (callers pass real text). A bar
     in its own meter ("2/4 G7") places its chords in its own beats."""
     own, text = meter_of(text)
@@ -169,7 +169,7 @@ def spell(midi, chord, layout):
 
 
 class Sheet:
-    """The tune's chart.json as printed bars, in the site's order (intro, form sections, ending; a section with
+    """The tune's chart.json as printed bars, in playing order (intro, form sections, ending; a section with
     `sheetBar` reuses earlier bars and prints none of its own), with its meter and key: chords for any printed bar."""
 
     def __init__(self, source):

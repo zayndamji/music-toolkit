@@ -6,5 +6,6 @@
 - pitch: MIDI numbers, note names, frequencies, spectrum bins near a pitch
 - grid: beat grids (beats.json), times to beats and back
 - chart: chord charts and layout charts, chords per bar, note spelling by chord and key
+- evidence: a section's evidence folder, the files a transcription is built from
 - formats: the JSON files the tools pass between them
 """

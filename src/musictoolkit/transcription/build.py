@@ -1,0 +1,152 @@
+"""Build a transcription from its evidence: head.txt, head.musicxml and performance.json, for any tune.
+
+  musictoolkit build-transcription TUNEDIR
+
+Reads TUNEDIR/transcription.json:
+  {
+    "piano": "Song_piano.mp3",                       the piano stem (`balance` reads it)
+    "reference": "solo",                             the section whose level calibration the performance uses
+    "sections": {
+      "<name>": {
+        "evidence": "analysis/<section>",                      in the tune folder: notes-pt.json, notes.json, rh-filled.json, beats.json...
+        "layout": "<layout chart in the tune folder>",          pickup bar and one chorus (core.chart.Layout)
+        "corrections": "<file in the tune folder>",              bars written out by hand (created empty if missing)
+        "choruses": 1,                                           choruses after the pickup bar
+        "label": "Head",                                         first section's label for a one-chorus section
+        "chordal": true,                                         add the right hand's octaves and voicings (`chord-tones`);
+                                                                 "voicings" for a solo line: octaves above only both models'
+        "smooth": false,                                         the grid is smooth already (`head-grid`'s)
+        "bass": "<file in the tune folder>",                     the record's bass: `bass-line` with these bar corrections
+        "drums": true                                            the record's drums (`drum-hits`' drum-hits.json)
+      }, ...
+    },
+    "sheet": [                                       the printed bars in order, as head-text lines
+      {"text": "@Intro [Fm7] r/2."},                 a line written as is
+      {"section": "<name>", "bars": [0, 0], "unlabel": true},   a section's bars (0 = its pickup bar), labels dropped
+      {"section": "<name>", "bars": [0, 0], "label": "Intro"},  ... or the first one's label set (the chart's section)
+      ...
+    ]
+  }
+Each section's bars must be printed in one run (several items in a row are one run); from where they land the build knows which printed bars each
+section's performance covers. Then: `quantize-line` per section, the sheet stitched into head.txt, `text-to-musicxml`,
+`chord-tones` on chordal sections, `bass-line` where a section names "bass", `perform` per section (merged, the
+reference section's calibration, the tune's balance.json "hands" if present; the record's bass and drums where the
+section asks for them: "bass", "drums"), the times sidecar analysis/performance-sources.json, and `left-hand-staff`.
+
+performance.json: {source, level, dbPerVelocity, span, notes: [{bar, beat, length, midi, vel, hand}], hands?, bass?,
+drums?}, bars numbered as the lead sheet's measures (`perform` has the details).
+"""
+
+import json
+import os
+import tempfile
+
+from .. import cli
+from ..errors import InputError
+
+COMMAND = "build-transcription"
+HELP = "Build a transcription's lead sheet and performance from its evidence and transcription.json"
+
+
+def add_arguments(p):
+    p.add_argument("tune", help="the transcription folder (transcription.json, charts, evidence)")
+
+
+def run(args):
+    TUNE = os.path.abspath(args.tune)
+    with open(os.path.join(TUNE, "transcription.json")) as f:
+        cfg = json.load(f)
+    here = lambda f: os.path.join(TUNE, f)
+    sections = cfg["sections"]
+
+    def tool(*argv):
+        if cli.main([str(a) for a in argv]):
+            raise InputError(f"{argv[0]} failed")
+
+    def lines_of(name):
+        s = sections[name]
+        with open(here(s["layout"])) as f:
+            lay = json.load(f)
+        nb = s.get("choruses", 1) * sum(len(x["bars"]) for x in lay["form"])
+        if not os.path.exists(here(s["corrections"])):
+            with open(here(s["corrections"]), "w") as f:
+                json.dump({"bars": {}}, f)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "s.txt")
+            ev = here(s["evidence"])
+            tool("quantize-line", os.path.join(ev, "rh-filled.json"), here(s["layout"]), "-o", out, "--corrections", here(s["corrections"]),
+                 "--bars", nb, *(["--label", s["label"]] if "label" in s else []), "-e", ev)
+            with open(out) as f:
+                text = f.read()
+            ls = [l for l in text.split("\n") if l and not l.startswith("#") and not l.startswith(("key:", "time:", "per-line:"))]
+            hdr = [l for l in text.split("\n") if l.startswith(("key:", "time:"))]
+        if len(ls) != nb + 1:
+            raise InputError(f"{name}: {len(ls)} bars written, not {nb + 1}")
+        return ls, hdr, nb
+
+    made = {name: lines_of(name) for name in sections}
+    # the sheet, and where each section's bars are printed
+    out, placed, header = [], {}, None
+    for item in cfg["sheet"]:
+        if "text" in item:
+            out.append(item["text"]); continue
+        ls, hdr, nb = made[item["section"]]; header = header or hdr
+        a, b = item["bars"]
+        for k in range(a, b + 1):
+            line = ls[k]
+            if (item.get("unlabel") or item.get("label")) and line.startswith("@"): line = line.split(" ", 1)[1]
+            if item.get("label") and k == a: line = f"@{item['label']} {line}"
+            out.append(line)
+            placed.setdefault(item["section"], []).append((k, len(out)))     # (section bar, printed bar)
+    txt = here("head.txt")
+    with open(txt, "w") as f:
+        f.write("\n".join(["# Written by musictoolkit build-transcription from transcription.json; never edit by hand.",
+                            *header, "per-line: 4", *out]) + "\n")
+    tool("text-to-musicxml", txt)
+    xml = here("head.musicxml")
+
+    span = {}
+    for name, pl in placed.items():
+        ks = [k for k, _ in pl]; ps = [p for _, p in pl]
+        first = ps[0] - ks[0]                                 # printed number of the section's bar 0
+        if not (all(p - k == first for k, p in pl) and ks == list(range(ks[0], ks[-1] + 1))):
+            raise InputError(f"{name}: its bars must print in one run")
+        span[name] = (first, ks[0], ks[-1])
+
+    for name, (first, a, b) in span.items():
+        s = sections[name]
+        if s.get("chordal"):
+            tool("chord-tones", xml, first, b, here("chart.json"), "-e", here(s["evidence"]),
+                 *(["--skip-first"] if a > 0 else []), *(["--confirm-up"] if s["chordal"] == "voicings" else []))
+
+    parts = {}
+    for name, (first, a, b) in span.items():
+        s = sections[name]
+        with tempfile.TemporaryDirectory() as tmp:
+            p = os.path.join(tmp, "p.json")
+            print(f"--- {name}: printed bars {first + a} to {first + b}")
+            if s.get("bass"):
+                tool("bass-line", here(s["layout"]), here(s["bass"]), "--bars", b, *(["--skip-first"] if a > 0 else []), "-e", here(s["evidence"]))
+            tool("perform", xml, first, here(s["layout"]), "-o", p, "--bars", b, *(["--skip-first"] if a > 0 else []),
+                 *([] if s.get("smooth", True) else ["--no-smooth"]), *(["--drums"] if s.get("drums") else []), "-e", here(s["evidence"]))
+            with open(p) as f:
+                parts[name] = json.load(f)
+    ref = parts[cfg.get("reference", next(iter(parts)))]
+    merged = {**ref, "span": [min(p["span"][0] for p in parts.values()), max(p["span"][1] for p in parts.values())],
+              "source": cfg.get("source", ref.get("source", "")),
+              "notes": sorted((n for p in parts.values() for n in p["notes"]), key=lambda n: (n["bar"], n["beat"], n["midi"]))}
+    if os.path.exists(here("balance.json")):
+        with open(here("balance.json")) as f:
+            merged["hands"] = json.load(f)["hands"]
+    for part in ("bass", "drums"):                    # the record's parts, from every section that has them
+        merged.pop(part, None)
+        if any(part in p for p in parts.values()):
+            merged[part] = sorted((n for p in parts.values() for n in p.get(part, [])), key=lambda n: (n["bar"], n["beat"]))
+    os.makedirs(here("analysis"), exist_ok=True)
+    with open(here("analysis/performance-sources.json"), "w") as f:
+        json.dump({"notes": merged["notes"]}, f, separators=(",", ":"))
+    merged["notes"] = [{k: v for k, v in n.items() if k != "t"} for n in merged["notes"]]
+    with open(here("performance.json"), "w") as f:
+        json.dump(merged, f, separators=(",", ":"))
+    print(f"performance.json: {len(merged['notes'])} notes, span {merged['span']}")
+    tool("left-hand-staff", xml, here("performance.json"), here("chart.json"))

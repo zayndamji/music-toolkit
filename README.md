@@ -2,9 +2,7 @@
 
 Command-line tools and a Python library for analyzing, transcribing and notating music from recordings.
 
-musictoolkit takes a recording apart and writes down what was played. It separates the instruments, finds the beat grid, transcribes a soloist's line and the bass and drums, measures how a band plays bar by bar, and writes the result as MusicXML. Every tool takes the meter, form and key from a chart, so none is tied to one song or style.
-
-This is an early version: the modules below are being filled in, and `musictoolkit --help` lists the commands available.
+musictoolkit takes a recording apart and writes down what was played. It separates the instruments, finds the beat grid, transcribes a soloist's line and the record's bass and drums, measures how a band plays bar by bar, and writes the result as MusicXML and a performance file with every note as played. Every tool takes the meter, form and key from a chart, so none is tied to one song or style.
 
 ## Install
 
@@ -22,7 +20,14 @@ Add extras for the heavier tools: `separate` (Demucs), `roformer` (BS-Roformer-S
 .venv/bin/python -m pip install --no-deps piano_transcription_inference==0.0.6 basic-pitch==0.4.0
 ```
 
-Model weights download on first use or by the command that needs them. They are never part of this repo.
+The piano model's weights (172 MB) go where `piano-notes` looks by default:
+
+```bash
+mkdir -p ~/.cache/musictoolkit
+curl -L -o ~/.cache/musictoolkit/piano.pth "https://zenodo.org/record/4034264/files/CRNN_note_F1%3D0.9677_pedal_F1%3D0.9186.pth?download=1"
+```
+
+Demucs downloads its models to `~/.cache/torch` on first use, and BS-Roformer-SW to `~/.cache/musictoolkit/models` (667 MB; its weights have no clear license, so keep them for local use). No weights or audio are ever part of this repo.
 
 ## Use
 
@@ -32,14 +37,52 @@ musictoolkit <command> --help
 musictoolkit text-to-musicxml head.txt      # a typed melody to MusicXML
 ```
 
-`python -m musictoolkit` works the same. Every command takes its inputs as arguments and writes its output to `-o`, by default next to the input. Settings are long flags with defaults, never environment variables. A problem with the input stops the command with a one-line message.
+`python -m musictoolkit` works the same. Every command takes its inputs as arguments and writes to `-o` (by default next to the input) or to the section's evidence folder (`-e`, by default the current folder). Settings are long flags with defaults, never environment variables. A problem with the input stops the command with a one-line message.
+
+### Analysis
 
 | Command | What it does |
 |---|---|
-| `analyze-profile` | Measures a track's average profile: tempo, swing, bar 1, onsets per band on 6 steps a beat, band balance, loudness per form bar, how busy, varied, loud and wide each band is |
-| `analyze-timeline` | Follows a track bar by bar on a drift-corrected grid: variety, timing spread, swing and accents per chorus, cymbals, comping register, fills, crashes, and the per-bar energy arc |
-| `analyze-stems` | Measures a band's structure from its stems: kick, snare, ride, piano and bass per bar, comping spells, how the ride and piano repeat, snare answering piano |
-| `text-to-musicxml` | Writes a melody typed in a short text format (notes, chords, sections, triplets to 32nd triplets, two voices) as MusicXML |
+| `analyze-profile` | A track's average profile: tempo, swing, bar 1, onsets per band on 6 steps a beat, band balance, loudness per form bar, how busy, varied, loud and wide each band is |
+| `analyze-timeline` | A track bar by bar on a drift-corrected grid: variety, timing spread, swing and accents per chorus, cymbals, comping register, fills, crashes, and the per-bar energy arc |
+| `analyze-stems` | A band's structure from its stems: kick, snare, ride, piano and bass per bar, comping spells, how the ride and piano repeat, the snare answering the piano |
+| `key-guess` | A recording's rough key from its pitch-class profile, and the transposition of a chart that fits it best |
+
+### Notation
+
+| Command | What it does |
+|---|---|
+| `text-to-musicxml` | A melody typed in a short text format (notes, chords, sections, triplets to 32nd triplets, two voices) as MusicXML |
+| `quantize-line` | A transcribed line onto its beat grid, in that text format, spelled by chord and key, with bars written by hand |
+| `chord-tones` | A pianist's right-hand octaves and voicings under the line, added to the lead sheet |
+| `left-hand-staff` | A pianist's left hand from a performance, on a bass staff under the lead sheet |
+
+### Transcription
+
+| Command | What it does |
+|---|---|
+| `isolate-piano` | The piano (and the bass and drums) isolated from a recording with Demucs, fully local |
+| `beats`, `downbeat` | A solo's beat grid from the drum and bass stems, and which beat is beat 1 |
+| `head-beats`, `head-grid` | Grids for the heads around a solo, anchored to it and refined onto the soloist's playing |
+| `ending-grid`, `regrid` | A ritardando into the last chord; stored beats worked out again after a grid changes |
+| `piano-notes`, `basic-pitch-notes` | Notes from the two note models (ByteDance piano transcription, Spotify basic-pitch) |
+| `attacks` | Attacks in the piano stem and the pitches struck at each |
+| `right-hand`, `merge-lines`, `rescue` | The right-hand line: one best path through each model's notes, the two joined, gaps filled at uncovered attacks |
+| `bass-pitch`, `bass-line` | The record's bass as one line, from the model's notes and the stem's pYIN pitch |
+| `drum-hits` | The record's drums as kit hits (brushTap, brush, pedal, kick, ride, crash) |
+| `perform` | A section's performance: every notated note as played (timing, velocity, length), the left hand, bass and drums |
+| `build-transcription` | A transcription folder built from its evidence into head.txt, head.musicxml and performance.json |
+| `balance` | The hands' balance calibrated against the record from a rendered take |
+
+### Review
+
+| Command | What it does |
+|---|---|
+| `review` | A built section bar by bar: the line as built beside both models' notes, in the frame corrections are written in |
+| `show-evidence`, `line-report`, `show-line` | Raw model notes per bar; a line's notes with uncovered attacks and flags; a line as beat:pitch |
+| `compare-musicxml` | Two transcriptions side by side, with how many onsets agree |
+| `coverage` | How well a lead sheet covers the piano stem's attacks |
+| `add-corrections` | Bars written by hand added to a corrections file from compact lines |
 
 As a library:
 
@@ -53,22 +96,38 @@ hits = peaks.mean_std_peaks(env)
 beat = grid.BeatGrid.read("beats.json").beat_of(12.5)
 ```
 
+## Transcribing a solo
+
+1. **Stems.** `musictoolkit isolate-piano record.mp3 --out stems --format wav`. For a piano trio use `--model htdemucs_ft --rhythm roformer`: it keeps the bass out of the piano, and the RoFormer's bass and drums are the cleanest for the beat grid.
+2. **Layout charts.** The tune's chart reduced to a pickup bar (`intro.bars[0]`) and one chorus of form sections (`musictoolkit.core.chart` has the format). A bar of another length starts with its meter ("2/4 G7").
+3. **Evidence.** One folder per section (in-head, solo, out-head) holding `piano-solo.wav`, the piano stem cut at the section's start T0 (`ffmpeg -ss T0 -t LEN -ac 1 -ar 44100`). Every evidence command takes the folder as `-e`; `musictoolkit.core.evidence` lists its files.
+4. **Notes.** `piano-notes piano-solo.wav --t0 T0` and `basic-pitch-notes piano-solo.wav --t0 T0`; with a bass on the record, also `piano-notes` on the bass stem cut at the same T0, as `notes-bass.json`.
+5. **Beat grid.** `beats STEMS LAYOUT T_START T_END --bpm N`, then `downbeat STEMS LAYOUT --record RECORD`, and `beats` again with the winning `--shift`. Heads: `head-beats`, or `head-grid` where the band's pulse drifts; `ending-grid` for a ritardando; `regrid` after a grid changes.
+6. **The line.** `right-hand notes.json -o rh.json`, `right-hand notes-pt.json -o rh-pt.json`, `merge-lines --t0 T0`, `attacks --t0 T0`, `rescue`. `--rh-low`, `--rh-high` and `--line-low` set the soloist's register.
+7. **Bass and drums.** `bass-pitch BASS.wav T0 T1` and `drum-hits DRUMS.wav BASS.wav T0 T1` per section.
+8. **Build.** A `transcription.json` in the tune folder names the sections, their evidence, layouts and corrections files, and the order of the printed bars (`build-transcription --help` has the format). `musictoolkit build-transcription TUNEDIR` writes head.txt, head.musicxml and performance.json.
+9. **Review.** `review TUNEDIR SECTION FROM TO` bar by bar, with `show-evidence` and `line-report` in the section's folder. Write whole bars into its corrections file (`add-corrections` takes compact lines) and build again. Both models over one; a note only the piano model hears an octave over one both hear is its doubling; then the line's continuity; then the written melody.
+10. **Balance.** Render the performance with both hands and nothing else, as played, then `balance TUNEDIR TAKE --write`, build again, render again and run it without `--write`: dynamics near x1.00, the left hand near 0 dB against the right.
+
 ## Modules
 
 | Module | What it does |
 |---|---|
-| `core` | Audio decoding, spectra and onsets, the layout chart, note spelling, file formats |
+| `core` | Audio decoding, spectra, peak picking, pitches, beat grids, charts and spelling, the evidence folder, file formats |
 | `separate` | Isolates the piano, bass and drums from a recording |
-| `notes` | Runs note models on a stem and picks one melodic line out of their notes |
-| `rhythm` | Beat tracking, finding beat 1, re-anchoring grids, ritardando endings |
-| `harmony` | Chord symbols, chord tones, key estimates, chord-tone fits against audio |
-| `notation` | Quantizes a line to the beat grid, turns a short text format into MusicXML |
-| `parts` | A bass line from pitch tracking, drum hits classified by sound |
-| `analysis` | Tempo, swing, onset profiles, and how a performance changes bar by bar |
-| `review` | Bar-by-bar evidence, transcription diffs, coverage of a stem's attacks |
+| `notes` | Note models on a stem, attacks, and the right-hand line out of their notes |
+| `rhythm` | Tempo, beat tracking, finding beat 1, head grids, ritardando endings |
+| `harmony` | Key estimates and chart transpositions |
+| `notation` | The melody text format to MusicXML, quantizing a line, chord tones, the left-hand staff |
+| `parts` | The record's bass and drums, the performance, the hands' balance |
+| `analysis` | A track's profile, its bar-by-bar timeline, a band's structure from stems |
+| `review` | Bar-by-bar evidence, transcription diffs, coverage, corrections |
+| `transcription` | The transcription folder and its build |
 
 ## Development
 
 ```bash
 .venv/bin/python -m unittest discover -s tests
 ```
+
+The tests use made-up audio and charts only.
