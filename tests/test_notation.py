@@ -65,6 +65,15 @@ class MelodyTextTest(unittest.TestCase):
         self.assertIn("<backup><duration>48</duration></backup>", xml)
         self.assertIn("<stem>down</stem>", xml)
 
+    def test_tie_over_the_barline_keeps_the_accidental(self):
+        # Printed music: G-sharp tied into the next bar is still G-sharp there, with no sign; a later G is natural.
+        ms = measures(mt.to_musicxml("key: C\n[C] r/2 G4!s/2~\nG4/2 G4/2\n"))
+        notes = re.findall(r"<note>.*?</note>", ms[1])
+        self.assertIn("<step>G</step><alter>1</alter>", notes[0])
+        self.assertNotIn("<accidental>", notes[0])
+        self.assertNotIn("<alter>", notes[1])
+        self.assertIn("<accidental>natural</accidental>", notes[1])
+
     def test_errors(self):
         for bad in ("key: C\nC5/4 D5/4", "key: C\nC5/3 D5/4 E5/2", "key: C\n[C7zz] C5/1", "key: H\nC5/1",
                     "key: C\ntranspose: up\nC5/1", "key: C\nC5/1 && D5/1 && E5/1"):

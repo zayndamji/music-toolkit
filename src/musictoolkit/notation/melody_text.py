@@ -140,7 +140,8 @@ def harmony(symbol, interval):
 
 def _voice(text, num, v, stem, interval, in_alters, out_alters, tied, div, dur_table):
     """One voice of a bar: MusicXML notes (and chord symbols) and its length in divisions. Accidentals last to the
-    end of the bar within the voice. `tied` carries each voice's open tie into the next bar."""
+    end of the bar within the voice. `tied` carries each voice's open tie into the next bar: the (step, octave,
+    alter) it ties from, so a note tied over a barline keeps its accidental, as in printed music."""
     notes, total, read, shown = [], 0, {}, {}
     group, group_end, last_t = 0, 0, None  # an open triplet bracket, where it must end (divisions), its last note
 
@@ -183,6 +184,9 @@ def _voice(text, num, v, stem, interval, in_alters, out_alters, tied, div, dur_t
             if mark:
                 read[(step, octave)] = {"n": 0, "s": 1, "b": -1, "x": 2}[mark]
             alter = read.get((step, octave), in_alters[step])
+            # The note a tie ends on is the same pitch: the accidental carries over the barline (only this note).
+            if tied[v] and not mark and tied[v][:2] == (step, octave):
+                alter = tied[v][2]
             ostep, oalter, ooct = transpose_pitch(step, alter, octave, interval)
             x += (f"<pitch><step>{ostep}</step>" + (f"<alter>{oalter}</alter>" if oalter else "")
                   + f"<octave>{ooct}</octave></pitch>")
@@ -221,7 +225,7 @@ def _voice(text, num, v, stem, interval, in_alters, out_alters, tied, div, dur_t
             x += "<notations>" + "".join(notations) + "</notations>"
         notes.append(x + "</note>")
         if pitch != "r":
-            tied[v] = tie
+            tied[v] = (step, octave, alter) if tie else None
     if group:
         close(last_t)
     return notes, total
@@ -262,7 +266,7 @@ def to_musicxml(text, title=""):
         raise InputError(f"output key {out_key} has no simple signature; transpose another way")
     out_alters = key_alters(out_key)
 
-    measures, tied, prev_beats = [], {1: False, 2: False}, beats
+    measures, tied, prev_beats = [], {1: None, 2: None}, beats
     for num, text_bar in enumerate(bars, 1):
         section = None
         if text_bar.startswith("@"):
