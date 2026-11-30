@@ -27,7 +27,7 @@ def add_arguments(p):
 def run(args):
     import librosa
     E = Evidence(args.evidence)
-    M, FIRST = Layout(args.layout).beats, args.first
+    LAY, FIRST = Layout(args.layout), args.first
     g = E.read("beats.json"); GB = np.array(g["pickup"] + g["beats"] + g["after"]); off = len(g["pickup"])
     END = off + len(g["beats"]) - 1
     def onsets_of(xml):
@@ -42,7 +42,8 @@ def run(args):
                 d = int(re.search(r"<duration>(\d+)", n).group(1)) / DIV
                 if "<chord/>" in n: continue
                 if "<pitch>" in n and '<tie type="stop"/>' not in n:
-                    beat = M * (int(num) - FIRST - 1) + pos
+                    k = int(num) - FIRST                    # the section's bar (0 the pickup bar; under 0 before it)
+                    beat = (LAY.downbeat(k) if k >= 0 else LAY.downbeat(0) + LAY.beats * k) + pos
                     out.append(float(np.interp(beat, np.arange(len(GB)) - off, GB)))
                 pos += d
         return np.array(out)

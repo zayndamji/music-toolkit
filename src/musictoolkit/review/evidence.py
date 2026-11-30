@@ -8,8 +8,6 @@ Per bar (bar 0 = the pickup bar): onsets clustered within 50 ms, each note as PI
 'pt' or 'bp' only when one model found it, and '*' on the note the line (rh-filled.json) took. Beats count from 1.
 """
 
-import numpy as np
-
 from ..core.chart import Layout
 from ..core.evidence import Evidence, add_evidence_argument
 from ..core.pitch import name as nm
@@ -28,13 +26,14 @@ def add_arguments(p):
 
 def run(args):
     E = Evidence(args.evidence)
-    M = Layout(args.layout).beats; lo, hi, minp = args.first_bar, args.last_bar, args.min_pitch
+    LAY = Layout(args.layout); lo, hi, minp = args.first_bar, args.last_bar, args.min_pitch
     pos = E.grid().beat_of
     pt = E.read("notes-pt.json"); bp = E.read("notes.json"); line = E.read("rh-filled.json")
     ev = [dict(x, src="pt") for x in pt] + [dict(x, src="bp") for x in bp]
     ev = [x for x in ev if x["p"] >= minp]; ev.sort(key=lambda x: x["t"])
     for bar in range(lo, hi + 1):
-        inb = [x for x in ev if M * (bar - 1) - 0.2 <= pos(x["t"]) < M * bar - 0.2]
+        d0, d1 = LAY.downbeat(bar), LAY.downbeat(bar + 1)            # the bar's downbeat and the next one's
+        inb = [x for x in ev if d0 - 0.2 <= pos(x["t"]) < d1 - 0.2]
         cl, cur = [], []
         for x in inb:
             if cur and x["t"] - cur[0]["t"] > 0.05: cl.append(cur); cur = []
@@ -42,7 +41,7 @@ def run(args):
         if cur: cl.append(cur)
         out = []
         for c in cl:
-            b = pos(c[0]["t"]) - M * (bar - 1) + 1
+            b = pos(c[0]["t"]) - d0 + 1
             ps = {}
             for x in c: ps.setdefault(x["p"], {})[x["src"]] = x["a"]
             ln = {r["p"] for r in line if abs(r["t"] - c[0]["t"]) < 0.06}

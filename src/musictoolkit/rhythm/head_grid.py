@@ -25,6 +25,7 @@ import json
 import numpy as np
 
 from ..core.chart import Layout
+from ..errors import InputError
 
 COMMAND = "head-grid"
 HELP = "Head grids anchored to the solo's grid and refined onto the soloist's own playing"
@@ -50,7 +51,15 @@ def add_arguments(p):
 
 def run(args):
     D, SOLO_EV, IN_EV, OUT_EV = args.dir, args.solo_evidence, args.in_evidence, args.out_evidence
-    LAY = Layout(args.layout); B, F = LAY.beats, LAY.form_len; CH = B * F
+    LAY = Layout(args.layout); B, F = LAY.beats, LAY.form_len
+    CH = LAY.downbeat(F + 1)                             # beats in a chorus, each bar by its own meter
+
+    def bar_starts(n):
+        """Beat indices of the barlines of the bars wholly inside a grid of n beats (from bar 1), and the one after."""
+        s = [0]
+        while LAY.downbeat(len(s) + 1) <= n - 1: s.append(LAY.downbeat(len(s) + 1))
+        return np.array(s)
+
     A = np.array(_read(f"{D}/beats-all.json"))
     solo = _read(f"{SOLO_EV}/beats.json")
     S0, SEND = solo["beats"][0], solo["beats"][-1]
@@ -63,7 +72,9 @@ def run(args):
         return out
 
     def chords(path, lo, hi):
-        pt = _read(path); cl, cur = [], [pt[0]]
+        pt = _read(path)
+        if not pt: raise InputError(f"{path} has no notes")
+        cl, cur = [], [pt[0]]
         for n in pt[1:]:
             if n["t"] - cur[0]["t"] < 0.05: cur.append(n)
             else: cl.append(cur); cur = [n]
@@ -83,36 +94,38 @@ def run(args):
         a beat, smoothed over three bars, moves that bar's beats; the beats in `fixed` (indices) stay where they are, and
         the correction fades to nothing over the bar next to each. His timing inside the bar is kept; a bar with fewer
         than three such onsets takes its neighbours' correction."""
-        g = grid.copy(); nb = (len(g) - 1) // B
+        g = grid.copy(); s = bar_starts(len(g)); nb = len(s) - 1
         for _ in range(rounds):
             idx = np.arange(len(g))
             b = np.interp(ons, g, idx)
             dev = b - np.round(b); near = np.abs(dev) < 0.25
             d = np.full(nb, np.nan)
             for j in range(nb):
-                m = near & (np.round(b) >= B * j) & (np.round(b) < B * j + B)
+                m = near & (np.round(b) >= s[j]) & (np.round(b) < s[j + 1])
                 if m.sum() >= 3: d[j] = np.median(dev[m])
             have = ~np.isnan(d)
             if not have.any(): break
             d = np.interp(np.arange(nb), np.arange(nb)[have], d[have])
             d = np.convolve(np.pad(d, 1, mode="edge"), [0.25, 0.5, 0.25], mode="valid")
-            per_beat = np.interp(idx, B * np.arange(nb) + (B - 1) / 2, d)
+            per_beat = np.interp(idx, s[:-1] + (np.diff(s) - 1) / 2, d)
             for f in fixed:
                 w = np.clip(np.abs(idx - f) / B, 0, 1); per_beat *= w
             beat_len = np.gradient(g)
             g = g + per_beat * beat_len
-            assert np.all(np.diff(g) > 0)
+            if not np.all(np.diff(g) > 0):
+                raise InputError("refining the grid onto the soloist's onsets put beats out of order: check the heads' notes and beats-all.json")
         return g
 
     def wander(grid, ons):
         """Per-bar median offset of the soloist's near-beat onsets: its spread (beats) and the bars off by more than 0.1."""
         b = np.interp(ons, grid, np.arange(len(grid))); dev = b - np.round(b); near = np.abs(dev) < 0.25
-        d = [np.median(dev[near & (np.round(b) // B == j)]) for j in range((len(grid) - 1) // B) if (near & (np.round(b) // B == j)).sum() >= 3]
+        s = bar_starts(len(grid)); bar = np.searchsorted(s, np.round(b), side="right") - 1
+        d = [np.median(dev[near & (bar == j)]) for j in range(len(s) - 1) if (near & (bar == j)).sum() >= 3]
         return float(np.std(d)), int(np.sum(np.abs(d) > 0.1))
 
     def report(name, grid, ch):
         iv = np.diff(grid)
-        downs = grid[::B]
+        downs = grid[bar_starts(len(grid))]
         near = [1000 * (c - downs[np.argmin(np.abs(downs - c))]) for c in ch]
         near = [x for x in near if abs(x) < 120]
         print(f"{name}: bar 1 at {grid[0]:.3f} s, end {grid[-1]:.3f} s, BPM {60 / np.median(iv):.1f} "
@@ -132,19 +145,25 @@ def run(args):
 
     # in-head
     ch = chords(f"{IN_EV}/notes-pt.json", 0, S0)
+    if not len(ch):
+        raise InputError(f"no chords (two or more notes under C4 together) before the solo in {IN_EV}/notes-pt.json: the in-head has no bar 1")
     first = ch[0]                                       # the soloist's first downbeat chord: bar 1
-    bar = (S0 - first) / F
+    meter = np.array([LAY.bar_beats(j) for j in range(1, F + 1)]) / B      # each bar's length in bars of the chart's meter
+    at = np.concatenate([[0], np.cumsum(meter)])         # where each bar starts, in those bars
+    bar = (S0 - first) / at[-1]
     starts = np.full(F + 1, np.nan); starts[0], starts[F] = first, S0
-    exp = first + bar * np.arange(F + 1)
+    exp = first + bar * at
     for j in range(1, F):
         c = ch[np.abs(ch - exp[j]) < 0.15]
         if len(c): starts[j] = c[np.argmin(np.abs(c - exp[j]))]
     have = ~np.isnan(starts)
     print(f"head-in: bar starts from his chords in {have.sum() - 2} of {F - 1} bars")
-    starts = np.interp(np.arange(F + 1), np.arange(F + 1)[have], starts[have])
-    lens = np.diff(starts); lens = np.convolve(np.pad(lens, 1, mode="edge"), np.ones(3) / 3, mode="valid")
-    starts = first + np.concatenate([[0], np.cumsum(lens)]); starts *= 1; starts = first + (starts - first) * (S0 - first) / (starts[-1] - first)
-    grid = np.concatenate([np.linspace(starts[j], starts[j + 1], B + 1)[:B] for j in range(F)] + [[S0]])
+    starts = np.interp(at, at[have], starts[have])
+    lens = np.diff(starts) / meter                      # smoothed per bar of the chart's meter, then back to each bar's own
+    lens = np.convolve(np.pad(lens, 1, mode="edge"), np.ones(3) / 3, mode="valid") * meter
+    starts = first + np.concatenate([[0], np.cumsum(lens)]); starts = first + (starts - first) * (S0 - first) / (starts[-1] - first)
+    nbt = [LAY.bar_beats(j + 1) for j in range(F)]
+    grid = np.concatenate([np.linspace(starts[j], starts[j + 1], nbt[j] + 1)[:nbt[j]] for j in range(F)] + [[S0]])
     ons = onsets(f"{IN_EV}/notes-pt.json", grid[0] - 0.3, S0 + 0.3)
     before = wander(grid, ons)
     grid = refine(grid, ons, fixed=[CH])

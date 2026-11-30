@@ -2,7 +2,8 @@
 
   musictoolkit beats STEMS LAYOUT.json T_START T_END [--shift 0] [--choruses 3] [--bpm 150] [-e EVIDENCE]
 
-STEMS holds drums.wav and bass.wav. librosa tracks the beat on drums plus 0.7 x bass, from --bpm (roughly the
+STEMS holds drums.wav and bass.wav (or isolate-piano's one *_drums.wav and *_bass.wav). librosa tracks the beat on
+drums plus 0.7 x bass, from --bpm (roughly the
 record's tempo; a ballad needs its own, or the tracker locks onto double time). Of the tracked beats within a second
 of T_START (roughly the solo's first downbeat, seconds), the one whose next CHORUSES choruses best fit the layout's
 bass roots, beat by beat, in the bass stem's chroma is the first downbeat; --shift moves it by whole beats (the
@@ -12,15 +13,17 @@ before), beats (the choruses' beats and one more), after (six).
 
 import numpy as np
 
-from ..core.chart import Layout, bar_chords, root_of
+from ..core.audio import stem_path
+from ..core.chart import Layout, root_of
 from ..core.evidence import Evidence, add_evidence_argument
+from ..errors import InputError
 
 COMMAND = "beats"
 HELP = "Beat grid for a solo from the drum and bass stems, its downbeat fitted to the chart's roots"
 
 
 def add_arguments(p):
-    p.add_argument("stems", help="folder with drums.wav and bass.wav")
+    p.add_argument("stems", help="folder with drums.wav and bass.wav (or one *_drums.wav and *_bass.wav)")
     p.add_argument("layout", help="the section's layout chart")
     p.add_argument("t_start", type=float, help="roughly the solo's first downbeat (seconds)")
     p.add_argument("t_end", type=float, help="the solo's end (seconds)")
@@ -36,11 +39,12 @@ def run(args):
     ev = Evidence(args.evidence)
     sep, lay = args.stems, Layout(args.layout)
     t_start, t_end, shift, N = args.t_start, args.t_end, args.shift, args.choruses
-    B, F = lay.beats, lay.form_len
-    CH = B * F
+    F = lay.form_len
+    CH = lay.downbeat(F + 1)                     # beats in a chorus, each bar by its own meter
     sr, hop = 22050, 256
-    d, _ = librosa.load(f"{sep}/drums.wav", sr=sr, mono=True)
-    b, _ = librosa.load(f"{sep}/bass.wav", sr=sr, mono=True)
+    drums, bass = stem_path(sep, "drums"), stem_path(sep, "bass")
+    d, _ = librosa.load(drums, sr=sr, mono=True)
+    b, _ = librosa.load(bass, sr=sr, mono=True)
     env = librosa.onset.onset_strength(y=d, sr=sr, hop_length=hop) + 0.7 * librosa.onset.onset_strength(y=b, sr=sr, hop_length=hop)
     tempo, beats = librosa.beat.beat_track(onset_envelope=env, sr=sr, hop_length=hop, start_bpm=args.bpm, tightness=300, units="time")
     beats = np.array(beats)
@@ -50,8 +54,8 @@ def run(args):
     # the root sounding on each beat of a chorus
     seq = []
     for k in range(1, F + 1):
-        ch = bar_chords(lay.bar_text(k), B)
-        seq += [root_of([s for bb, s in ch if bb <= i][-1])[1] for i in range(B)]
+        ch = lay.chords(k)
+        seq += [root_of([s for bb, s in ch if bb <= i][-1])[1] for i in range(lay.bar_beats(k))]
 
     def chroma_at(t0, t1):
         m = (ct >= t0) & (ct < t1)
@@ -68,8 +72,14 @@ def run(args):
         s = np.mean([chroma_at(g[i], g[i + 1])[seq[i % CH]] for i in range(len(g) - 1)])
         if best is None or s > best[0]:
             best = (s, k)
+    if best is None:
+        raise InputError(f"no tracked beat within 1 s of {t_start} s has {N} choruses ({N * CH} beats) after it before "
+                         f"{t_end} s: check T_START, T_END, --choruses and --bpm")
     s, k = best
     k += shift
+    if k < 0 or k + N * CH + 1 > len(inside):
+        raise InputError(f"--shift {shift} moves the grid past the tracked beats (downbeat at beat {k}, "
+                         f"{N * CH + 1} beats needed of {len(inside)})")
     grid = inside[k:k + N * CH + 1]
     print("downbeat", round(grid[0], 3), "fit", round(s, 3), "end", round(grid[-1], 3))
     iv = np.diff(grid)

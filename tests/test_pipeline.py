@@ -18,6 +18,36 @@ T0 = 10.0            # the section's first downbeat in the recording
 
 LAYOUT = {"key": "F", "beatsPerBar": 4, "intro": {"bars": ["C7"]},
           "form": [{"label": "A", "bars": ["F7", "Bb7", "F7", "C7"]}]}
+# the same chorus with a bar in its own meter and a Gb7 (14 beats a chorus)
+OWN_METER = {"key": "F", "beatsPerBar": 4, "intro": {"bars": ["C7"]},
+             "form": [{"label": "A", "bars": ["F7", "2/4 Gb7", "F7", "C7"]}]}
+SR = 22050
+ROOTS = {"F7": 41, "Gb7": 42, "C7": 36}          # the bass plays the root in the octave from E1
+
+
+def write_wav(path, x, sr=SR):
+    import wave
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr)
+        w.writeframes((np.clip(x, -1, 1) * 32767).astype("<i2").tobytes())
+
+
+def band_stems(d, seconds=30.0, first=0.5, layout=OWN_METER):
+    """Made-up rhythm stems in isolate-piano's names: a noise click on every beat (drums) and the layout's root on
+    every beat (bass), 120 BPM, the first downbeat at `first` seconds, choruses of the layout from there."""
+    from musictoolkit.core.chart import Layout
+    lay = Layout(layout)
+    roots = [ROOTS[lay.chord_at(k, b)] for k in range(1, lay.form_len + 1) for b in range(lay.bar_beats(k))]
+    rng = np.random.default_rng(0)
+    drums, bass = np.zeros(int(seconds * SR), np.float32), np.zeros(int(seconds * SR), np.float32)
+    n = np.arange(int(0.45 * SR)); m = int(0.03 * SR)
+    for k in range(int((seconds - first) / BEAT) - 1):
+        i = int((first + k * BEAT) * SR)
+        drums[i:i + m] += 0.5 * rng.standard_normal(m) * np.exp(-np.arange(m) / 120)
+        hz = 440 * 2 ** ((roots[k % len(roots)] - 69) / 12)
+        bass[i:i + len(n)] += 0.5 * np.sin(2 * np.pi * hz * n / SR) * np.exp(-n / (0.2 * SR))
+    write_wav(os.path.join(d, "rec_drums.wav"), drums)
+    write_wav(os.path.join(d, "rec_bass.wav"), bass)
 
 
 def read(path):
@@ -127,6 +157,58 @@ class PipelineTest(unittest.TestCase):
         self.assertTrue(np.all(np.diff(steps) > 0))          # each beat longer than the one before
         self.assertTrue(os.path.exists(path + ".tracked"))
 
+    def test_review_commands_count_a_bar_in_its_own_meter(self):
+        lay = os.path.join(self.s.dir, "own.json")
+        with open(lay, "w") as f:
+            json.dump(OWN_METER, f)
+        quiet(["right-hand", self.s.ev.path("notes.json"), "-o", self.s.ev.path("rh.json"), "-e", self.s.dir])
+        code, out = quiet(["show-line", lay, "2", "3", self.s.ev.path("rh.json")])
+        self.assertEqual(code, 0)
+        bars = out.splitlines()
+        self.assertIn("2/4 Gb7", bars[0])
+        self.assertEqual(bars[0].count(":"), 2)                    # two beats: notes 5 and 6
+        self.assertIn("1.02:F5", bars[1])                         # bar 3 starts on beat 6, the line's seventh note
+        self.s.ev.write("rh-filled.json", self.s.ev.read("rh.json"))
+        code, out = quiet(["show-evidence", lay, "3", "3", "-e", self.s.dir])
+        self.assertEqual(code, 0)
+        self.assertIn("1.02: *F5", out)
+
+    def test_head_grid_counts_a_bar_in_its_own_meter(self):
+        # in-head bars 1-4 at 13, 15, 16 (the 2/4 bar), 18 s; the solo from 20 s; the out-head from the solo's end
+        d = self.s.dir
+        lay = os.path.join(d, "own.json")
+        with open(lay, "w") as f:
+            json.dump(OWN_METER, f)
+        solo, hin, hout = (os.path.join(d, x) for x in ("solo", "in", "out"))
+        for x in (solo, hin, hout):
+            os.makedirs(x)
+        write(os.path.join(d, "beats-all.json"), json.dumps([BEAT * k for k in range(100)]))
+        S0 = 20.0
+        Evidence(solo).write("beats.json", {"pickup": [], "beats": [S0 + BEAT * k for k in range(15)], "after": []})
+        beats_in = [13 + BEAT * k for k in range(14)]
+        chords = [13.0, 15.0, 16.0, 18.0]
+        notes = [{"t": t, "e": t + 0.3, "p": 72, "a": 0.5} for t in beats_in]
+        notes += [{"t": t, "e": t + 0.3, "p": p, "a": 0.5} for t in chords for p in (48, 52)]
+        Evidence(hin).write("notes-pt.json", sorted(notes, key=lambda n: n["t"]))
+        Evidence(hout).write("notes-pt.json", [{"t": 27 + BEAT * k, "e": 27.3 + BEAT * k, "p": p, "a": 0.5} for k in range(14) for p in (48, 52, 72)])
+        code, out = quiet(["head-grid", d, solo, hin, hout, lay])
+        self.assertEqual(code, 0, out)
+        g = Evidence(hin).read("beats.json")["beats"]
+        self.assertEqual(len(g), 15)
+        np.testing.assert_allclose(g, beats_in + [S0], atol=1e-6)
+        self.assertEqual(len(Evidence(hout).read("beats.json")["beats"]), 15)
+
+    def test_head_grid_refuses_empty_notes(self):
+        d = self.s.dir
+        for x in ("solo", "in", "out"):
+            os.makedirs(os.path.join(d, x))
+        write(os.path.join(d, "beats-all.json"), json.dumps([BEAT * k for k in range(100)]))
+        Evidence(os.path.join(d, "solo")).write("beats.json", {"pickup": [], "beats": [20 + BEAT * k for k in range(17)], "after": []})
+        Evidence(os.path.join(d, "in")).write("notes-pt.json", [])
+        Evidence(os.path.join(d, "out")).write("notes-pt.json", [])
+        code, _ = quiet(["head-grid", d, os.path.join(d, "solo"), os.path.join(d, "in"), os.path.join(d, "out"), self.s.layout])
+        self.assertEqual(code, 1)
+
     def test_show_line(self):
         quiet(["right-hand", self.s.ev.path("notes.json"), "-o", self.s.ev.path("rh.json"), "-e", self.s.dir])
         code, out = quiet(["show-line", self.s.layout, "1", "2", self.s.ev.path("rh.json")])
@@ -135,7 +217,69 @@ class PipelineTest(unittest.TestCase):
         self.assertIn("1.02:F4", out)
 
 
+class StemsTest(unittest.TestCase):
+    """beats, downbeat and head-beats on made-up stems with isolate-piano's names and a layout with a 2/4 bar."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = self.tmp.name
+        band_stems(self.d)
+        self.layout = os.path.join(self.d, "own.json")
+        with open(self.layout, "w") as f:
+            json.dump(OWN_METER, f)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_beats_and_downbeat(self):
+        code, out = quiet(["beats", self.d, self.layout, "7.5", "15", "--choruses", "1", "--bpm", "120", "-e", self.d])
+        self.assertEqual(code, 0, out)
+        g = Evidence(self.d).read("beats.json")
+        self.assertEqual(len(g["beats"]), 15)                    # 4 + 2 + 4 + 4 beats and the next downbeat
+        self.assertAlmostEqual(g["beats"][0], 7.5, delta=0.05)
+        g["pickup"] = []                                          # shift -1 must not read the grid's last beat
+        Evidence(self.d).write("beats.json", g)
+        code, out = quiet(["downbeat", self.d, self.layout, "--choruses", "1", "-e", self.d])
+        self.assertEqual(code, 0, out)
+        self.assertIn("shift 0 root on beat 1", out)
+
+    def test_beats_refuses_a_grid_it_cannot_place(self):
+        args = ["beats", self.d, self.layout, "7.5", "15", "--choruses", "1", "--bpm", "120", "-e", self.d]
+        self.assertEqual(quiet(args[:3] + ["200", "215"] + args[5:])[0], 1)           # no beat near T_START
+        self.assertEqual(quiet(args + ["--shift", "100"])[0], 1)                       # past the tracked beats
+        self.assertEqual(quiet(args + ["--shift", "-100"])[0], 1)
+        self.assertFalse(Evidence(self.d).exists("beats.json"))
+
+    def test_head_beats_before_the_first_tracked_beat(self):
+        # the solo's first downbeat at 2.5 s: the in-head's 14 beats start before the record
+        solo, tm = os.path.join(self.d, "solo.json"), os.path.join(self.d, "timemap.json")
+        write(solo, json.dumps({"beats": [2.5 + BEAT * k for k in range(15)]}))
+        write(tm, json.dumps({"a": 0, "b": 0}))
+        out = os.path.join(self.d, "heads")
+        os.makedirs(out)
+        code, text = quiet(["head-beats", self.d, solo, tm, self.layout, out, "--choruses", "1", "--bpm", "120",
+                            "--in-shift", "0", "--out-shift", "0"])
+        self.assertEqual(code, 0, text)
+        g = json.loads(read(os.path.join(out, "head-in", "beats.json")))
+        self.assertEqual(len(g["beats"]), 15)
+        self.assertAlmostEqual(g["beats"][-1], 2.5, delta=0.05)          # the in-head ends on the solo's downbeat
+        np.testing.assert_allclose(np.diff(g["beats"]), BEAT, atol=0.05)
+        self.assertEqual(len(json.loads(read(os.path.join(out, "head-out", "beats.json")))["beats"]), 15)
+
+
 class CompareTest(unittest.TestCase):
+    def test_first_voice_and_its_divisions(self):
+        from musictoolkit.notation import melody_text
+        with tempfile.TemporaryDirectory() as d:
+            a, b = os.path.join(d, "a.musicxml"), os.path.join(d, "b.musicxml")
+            write(a, melody_text.to_musicxml("key: C\nC5/4 D5/4 E5/4 F5/8 G5/32 A5/32 B5/32 C6/32 && C4/1"))
+            write(b, melody_text.to_musicxml("key: C\nC5/4 D5/4 E5/4 F5/8 G5/32 A5/32 B5/32 C6/32"))
+            code, out = quiet(["compare-musicxml", a, b])
+        self.assertEqual(code, 0)
+        self.assertIn("agreeing notes 8 of 8", out)
+        self.assertIn("2.00:D5", out)
+        self.assertIn("4.50:G5", out)
+
     def test_compare_musicxml(self):
         from musictoolkit.notation import melody_text
         with tempfile.TemporaryDirectory() as d:

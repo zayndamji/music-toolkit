@@ -34,7 +34,7 @@ def run(args):
     with open(f"{T}/transcription.json") as f:
         cfg = json.load(f)
     s = cfg["sections"][sec]
-    lay = Layout(f"{T}/{s['layout']}"); M = lay.beats
+    lay = Layout(f"{T}/{s['layout']}")
     with open(f"{T}/head.txt") as f:
         head_lines = f.readlines()
     lines = [l for l in head_lines if l.strip() and not l.startswith(("#", "key:", "time:", "per-line:"))]
@@ -55,10 +55,11 @@ def run(args):
         return float(np.median(dv[m])) if m.sum() >= 5 else 0.0
     ev = sorted([dict(x, src="pt") for x in pt if x["p"] >= minp] + [dict(x, src="bp") for x in bp if x["p"] >= minp], key=lambda x: x["t"])
     for bar in range(lo, hi + 1):
-        o = loff(M * (bar - 1) + M / 2)
+        d0, d1 = lay.downbeat(bar), lay.downbeat(bar + 1)          # the bar's downbeat and the next one's
+        o = loff(d0 + (d1 - d0) / 2)
         print(f"--- bar {bar} (printed {first + bar}) {lay.bar_text(bar)}   [positions below have the local offset {o:+.2f} taken out]")
         print("  now: " + lines[first + bar - 1].strip())
-        inb = [x for x in ev if M * (bar - 1) - 0.2 <= pos(x["t"]) < M * bar - 0.2]
+        inb = [x for x in ev if d0 - 0.2 <= pos(x["t"]) < d1 - 0.2]
         cl, cur = [], []
         for x in inb:
             if cur and x["t"] - cur[0]["t"] > 0.05: cl.append(cur); cur = []
@@ -66,7 +67,7 @@ def run(args):
         if cur: cl.append(cur)
         out = []
         for c in cl:
-            b = pos(c[0]["t"]) - M * (bar - 1) - o
+            b = pos(c[0]["t"]) - d0 - o
             ps = {}
             for x in c: ps.setdefault(x["p"], {})[x["src"]] = x["a"]
             ln = {r["p"] for r in line if abs(r["t"] - c[0]["t"]) < 0.06}
