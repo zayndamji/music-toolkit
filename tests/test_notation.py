@@ -74,6 +74,36 @@ class MelodyTextTest(unittest.TestCase):
         self.assertNotIn("<alter>", notes[1])
         self.assertIn("<accidental>natural</accidental>", notes[1])
 
+    def test_tied_accidental_is_shown_again_later_in_the_bar(self):
+        # A-flat tied into the next bar has no sign there; a later A-flat in that bar prints its flat again.
+        ms = measures(mt.to_musicxml("key: C\n[C] r/2 A4!b/2~\nA4/2 A4!b/2\n"))
+        notes = re.findall(r"<note>.*?</note>", ms[1])
+        self.assertIn("<step>A</step><alter>-1</alter>", notes[0])
+        self.assertNotIn("<accidental>", notes[0])
+        self.assertIn("<alter>-1</alter>", notes[1])
+        self.assertIn("<accidental>flat</accidental>", notes[1])
+        # A tied note in the key signature changes nothing: a later B-flat in F needs no sign.
+        ms = measures(mt.to_musicxml("key: F\n[F] r/2 B4/2~\nB4/2 B4/2\n"))
+        self.assertNotIn("<accidental>", ms[1])
+
+    def test_respell_accidentals(self):
+        # A chord note copied from a D-flat line note carries its flat; worked out again, its F needs none in C, and
+        # the D-flat after the tied one keeps its flat.
+        xml = mt.to_musicxml("key: C\n[C] r/2 D5!b/2~\nD5/2 D5!b/2\n")
+        m = measures(xml)[1]
+        line = re.findall(r"<note>.*?</note>", m)
+        copy = line[1].replace("<note>", "<note><chord/>").replace("<step>D</step><alter>-1</alter><octave>5",
+                                                                     "<step>F</step><octave>4")
+        self.assertIn("<accidental>flat</accidental>", copy)
+        out = mt.respell_accidentals(line[0] + line[1] + copy, 0)
+        notes = re.findall(r"<note>.*?</note>", out)
+        self.assertNotIn("<accidental>", notes[0])
+        self.assertIn("<accidental>flat</accidental>", notes[1])
+        self.assertNotIn("<accidental>", notes[2])
+        # Measures the converter writes come back unchanged.
+        for bar in measures(mt.to_musicxml(MELODY)):
+            self.assertEqual(mt.respell_accidentals(bar, -1), bar)
+
     def test_errors(self):
         for bad in ("key: C\nC5/4 D5/4", "key: C\nC5/3 D5/4 E5/2", "key: C\n[C7zz] C5/1", "key: H\nC5/1",
                     "key: C\ntranspose: up\nC5/1", "key: C\nC5/1 && D5/1 && E5/1"):

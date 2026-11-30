@@ -19,6 +19,7 @@ import numpy as np
 
 from ..core.chart import Sheet, spell as spell_note
 from ..core.evidence import Evidence, add_evidence_argument
+from .melody_text import respell_accidentals
 
 COMMAND = "chord-tones"
 HELP = "Add a pianist's right-hand octaves and voicings under the line to a lead sheet"
@@ -49,6 +50,7 @@ def run(args):
     with open(XML) as f:
         xml = f.read()
     div = int(re.search(r"<divisions>(\d+)</divisions>", xml).group(1))
+    fifths = int(re.search(r"<fifths>(-?\d+)</fifths>", xml).group(1))
     # --confirm-up (a solo line's "chordal": "voicings"): an octave above a line note only when basic-pitch hears it too. The
     # piano model doubles single lines an octave up, loudly; in a head stated in octaves its loud octaves are the pianist's.
     CONFIRM_UP = args.confirm_up
@@ -63,7 +65,7 @@ def run(args):
         staff2 = body.find("<backup>")
         head, tail = (body, "") if staff2 < 0 else (body[:staff2], body[staff2:])
         notes = list(re.finditer(r"<note\b[^>]*>.*?</note>", head, re.S))
-        pos, out, last = 0.0, [], 0
+        pos, out, last, before = 0.0, [], 0, added
         for k, nm in enumerate(notes):
             n = nm.group(0)
             d = int(re.search(r"<duration>(\d+)", n).group(1)) / div
@@ -93,7 +95,9 @@ def run(args):
                 c = c.replace("<note>", "<note><chord/>", 1) if c.startswith("<note>") else re.sub(r"^<note([^>]*)>", r"<note\1><chord/>", c)
                 out.append(c); added += 1
         out.append(head[last:])
-        return f'<measure number="{num}"{m.group(2)}>{"".join(out)}{tail}</measure>'
+        # Each added note gets its own accidental (a copy would carry its line note's), and the line's after them.
+        head = "".join(out) if added == before else respell_accidentals("".join(out), fifths)
+        return f'<measure number="{num}"{m.group(2)}>{head}{tail}</measure>'
     xml = re.sub(r'<measure number="(\d+)"([^>]*)>(.*?)</measure>', fix, xml, flags=re.S)
     with open(XML, "w") as f:
         f.write(xml)

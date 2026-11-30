@@ -72,6 +72,38 @@ KINDS.update({q.replace("(", "").replace(")", ""): v for q, v in list(KINDS.item
 ACCIDENTAL = {-2: "flat-flat", -1: "flat", 0: "natural", 1: "sharp", 2: "double-sharp"}
 
 
+def fifths_alters(fifths):
+    """The key signature's alteration per letter, from MusicXML <fifths> (-3: B, E and A flat)."""
+    alters = dict.fromkeys("CDEFGAB", 0)
+    for step in ("FCGDAEB" if fifths > 0 else "BEADGCF")[:abs(fifths)]:
+        alters[step] = 1 if fifths > 0 else -1
+    return alters
+
+
+def respell_accidentals(notes_xml, fifths):
+    """One voice's notes of a measure (MusicXML, in order) with every <accidental> worked out again, by the rules
+    `to_musicxml` writes: a sign where a note's alteration differs from the key or from the last one shown on its
+    letter and octave in the bar; none on a note a tie ends on, after which that letter shows its sign again.
+    For notes added to a written measure (chord tones), so each gets its own sign and not a copy of its line note's."""
+    key, shown = fifths_alters(fifths), {}
+
+    def one(m):
+        n = re.sub(r"<accidental>[^<]*</accidental>", "", m.group(0))
+        p = re.search(r"<step>([A-G])</step>(?:\s*<alter>(-?\d+)</alter>)?\s*<octave>(\d)</octave>", n)
+        if not p:
+            return n
+        step, alter, at = p.group(1), int(p.group(2) or 0), (p.group(1), p.group(3))
+        if '<tie type="stop"/>' in n:
+            shown[at] = None if alter != key[step] else alter
+            return n
+        if alter != shown.get(at, key[step]):
+            n = re.sub(r"(</type>(?:\s*<dot/>)*)", lambda d: d.group(1) + f"<accidental>{ACCIDENTAL[alter]}</accidental>", n, count=1)
+        shown[at] = alter
+        return n
+
+    return re.sub(r"<note\b[^>]*>.*?</note>", one, notes_xml, flags=re.S)
+
+
 def _durations(text):
     """(divisions per quarter, duration table) for a melody: doubled when it has 32nds."""
     if not re.search(r"/32\b", text):
@@ -200,7 +232,9 @@ def _voice(text, num, v, stem, interval, in_alters, out_alters, tied, div, dur_t
             current = shown.get((ostep, ooct), out_alters[ostep])
             if oalter != current and not tied[v]:
                 x += f"<accidental>{ACCIDENTAL[oalter]}</accidental>"
-            shown[(ostep, ooct)] = oalter
+            # A tied note's accidental isn't printed in this bar, so a later note of its letter shows its own:
+            # the same flat or sharp again, or a courtesy natural.
+            shown[(ostep, ooct)] = None if tied[v] and oalter != out_alters[ostep] else oalter
         if stem and pitch != "r":
             x += f"<stem>{stem}</stem>"
         notations = []
