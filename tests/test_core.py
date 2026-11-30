@@ -7,6 +7,7 @@ import wave
 import numpy as np
 
 from musictoolkit.core import audio, chart, formats, grid, peaks, pitch, spectrum
+from musictoolkit.errors import InputError
 
 # A made-up layout chart: a pickup bar, an eight-bar chorus in F with a two-beat bar.
 LAYOUT = {
@@ -115,6 +116,17 @@ class SpectrumTest(unittest.TestCase):
         S32, _ = spectrum.stft_magnitude(x, sr, n, 256, window_dtype=np.float32, dtype=np.float32)
         self.assertEqual(S32.dtype, np.float32)
 
+    def test_chunks_match_one_transform(self):
+        x = np.random.default_rng(3).standard_normal(spectrum.CHUNK * 64 + 5000).astype(np.float32)
+        frames = np.lib.stride_tricks.sliding_window_view(x, 1024)[::64] * np.hanning(1024)
+        S, _ = spectrum.stft_magnitude(x, 22050, 1024, 64, dtype=np.float32)
+        self.assertGreater(len(S), spectrum.CHUNK)
+        self.assertTrue(np.array_equal(S, np.abs(np.fft.rfft(frames, axis=1)).astype(np.float32)))
+
+    def test_shorter_than_a_frame(self):
+        with self.assertRaises(InputError):
+            spectrum.stft_magnitude(np.zeros(1000), 22050, 1024, 128)
+
     def test_band_flux_marks_a_click(self):
         sr, hop = 8000, 128
         x = np.zeros(sr, np.float32)
@@ -140,6 +152,22 @@ class AudioTest(unittest.TestCase):
             self.assertLess(np.abs(y - x).max(), 1e-3)
             self.assertEqual(len(audio.decode(p, sr, start=0.25, duration=0.5)), sr // 2)
             self.assertEqual(audio.decode(p, 8000, channels=2).shape, (2, 8000))
+
+
+class StemPathTest(unittest.TestCase):
+    def test_plain_or_isolate_piano_names(self):
+        with tempfile.TemporaryDirectory() as d:
+            for f in ("rec_piano.wav", "rec_no_piano.wav", "rec_stem_drums.wav", "rec_drums.wav"):
+                open(os.path.join(d, f), "w").close()
+            self.assertEqual(audio.stem_path(d, "piano"), os.path.join(d, "rec_piano.wav"))
+            self.assertEqual(audio.stem_path(d, "drums"), os.path.join(d, "rec_drums.wav"))
+            with self.assertRaises(InputError):
+                audio.stem_path(d, "bass")
+            open(os.path.join(d, "drums.wav"), "w").close()
+            self.assertEqual(audio.stem_path(d, "drums"), os.path.join(d, "drums.wav"))
+            open(os.path.join(d, "other_piano.wav"), "w").close()
+            with self.assertRaises(InputError):                     # two records' stems: which one?
+                audio.stem_path(d, "piano")
 
 
 class ChartTest(unittest.TestCase):
@@ -174,6 +202,16 @@ class ChartTest(unittest.TestCase):
         self.assertEqual(chart.spell(61, "F7", self.lay), ("D", -1, 4))
         self.assertEqual(chart.spell(70, "Bdim7", self.lay), ("B", -1, 4))
 
+    def test_repeat_bars_in_a_layout(self):
+        lay = chart.Layout({**LAYOUT, "form": [{"label": "A", "bars": ["%", "F7", "%", "2/4 Gm7", "%"]}]})
+        self.assertEqual(lay.form, ["C7", "F7", "F7", "2/4 Gm7", "2/4 Gm7"])
+        self.assertEqual(lay.chords(3), [(0, "F7")])
+        self.assertEqual(lay.downbeat(6), 16)
+
+    def test_flat_13_is_not_a_natural_13(self):
+        self.assertNotIn(9, chart.spelled_by_chord("Dm7b5b13"))
+        self.assertIn(9, chart.spelled_by_chord("Dm7b5(13)"))
+
     def test_sheet(self):
         c = {**LAYOUT, "form": LAYOUT["form"] + [{"label": "A", "bars": ["%", "F7"]}]}
         with tempfile.TemporaryDirectory() as d:
@@ -187,6 +225,10 @@ class ChartTest(unittest.TestCase):
 
 
 class FormatsTest(unittest.TestCase):
+    def test_finite(self):
+        self.assertEqual(formats.finite({"a": float("nan"), "b": [1.5, float("inf"), (2, float("nan"))], "c": "x"}),
+                         {"a": None, "b": [1.5, None, [2, None]], "c": "x"})
+
     def test_round_trip(self):
         notes = [{"t": 1.0, "e": 1.5, "p": 64, "a": 0.5}, {"t": 0.5, "e": 0.9, "p": 60, "a": 0.4},
                  {"t": 0.5, "e": 0.9, "p": 55, "a": 0.3}]

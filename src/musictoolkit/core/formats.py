@@ -7,6 +7,7 @@ Beat grids: see `musictoolkit.core.grid`.
 """
 
 import json
+import math
 
 
 def read_json(path):
@@ -18,6 +19,17 @@ def write_json(obj, path, compact=False):
     """Write JSON; compact=True leaves out the spaces after separators (smaller files for long note lists)."""
     with open(path, "w") as f:
         json.dump(obj, f, separators=(",", ":") if compact else None)
+
+
+def finite(obj):
+    """obj with every NaN or infinite float (nested in dicts, lists and tuples) as None, so JSON gets null, not NaN."""
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, dict):
+        return {k: finite(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [finite(v) for v in obj]
+    return obj
 
 
 def read_notes(path):

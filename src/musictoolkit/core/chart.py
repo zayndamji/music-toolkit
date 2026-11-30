@@ -29,6 +29,15 @@ FIFTHS = {"Cb": -7, "Gb": -6, "Db": -5, "Ab": -4, "Eb": -3, "Bb": -2, "F": -1, "
 MINOR = {"Ab": "Cb", "Eb": "Gb", "Bb": "Db", "F": "Ab", "C": "Eb", "G": "Bb", "D": "F", "A": "C", "E": "G", "B": "D", "F#": "A", "C#": "E", "G#": "B", "D#": "F#"}
 
 
+def _repeats(bars, last=None):
+    """Bar texts with each "%" replaced by the bar before it (`last` before the first)."""
+    out = []
+    for text in bars:
+        text = last if text.strip() == "%" and last is not None else text
+        out.append(text); last = text
+    return out
+
+
 def _chart(source):
     """A chart from a path or an already-parsed dict."""
     if isinstance(source, dict):
@@ -43,9 +52,10 @@ class Layout:
         c = _chart(source)
         self.chart = c
         self.beats = int(c["beatsPerBar"])
-        self.form = [b for s in c["form"] for b in s["bars"]]
+        intro = c["intro"]["bars"][0] if c.get("intro") else None
+        self.form = _repeats([b for s in c["form"] for b in s["bars"]], intro)    # "%" is the bar before
         self.form_len = len(self.form)
-        self.pickup = c["intro"]["bars"][0] if c.get("intro") else self.form[-1]
+        self.pickup = intro if intro is not None else self.form[-1]
         key = c["key"]
         self.key = MINOR[key[:-1]] if key.endswith("m") else key      # the relative major names the signature
         self.fifths = FIFTHS[self.key]
@@ -140,8 +150,9 @@ def spelled_by_chord(symbol):
     elif minor: ivs = {0, 3, 7, 10, 2, 5, 8, 9, 11 if "maj" in q else 10}
     elif major: ivs = {0, 4, 7, 11, 9, 2, 6}
     else: ivs = {0, 4, 7, 10, 1, 2, 3, 6, 9}          # dominant
-    for alt, iv in {"b9": 1, "#9": 3, "#11": 6, "b13": 8, "#5": 8, "b5": 6, "13": 9}.items():
+    for alt, iv in {"b9": 1, "#9": 3, "#11": 6, "b13": 8, "#5": 8, "b5": 6}.items():
         if alt in q: ivs.add(iv)
+    if re.search(r"(?<![b#])13", q): ivs.add(9)            # a natural 13 (not the 13 of b13)
     return ivs
 
 
@@ -180,12 +191,9 @@ class Sheet:
         self.key = MINOR[key[:-1]] if key.endswith("m") else key
         self.fifths = FIFTHS[self.key]
         self.bars = []
-        last = None
         for s in ([c["intro"]] if c.get("intro") else []) + c["form"] + c.get("ending", []):
             if s.get("sheetBar"): continue
-            for text in s["bars"]:
-                text = last if text.strip() == "%" else text
-                self.bars.append(text); last = text
+            self.bars += _repeats(s["bars"], self.bars[-1] if self.bars else None)
 
     def chord_at(self, bar, beat):
         """The chord sounding at a beat of a printed bar (from 1)."""
