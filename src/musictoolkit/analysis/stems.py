@@ -2,24 +2,25 @@
 
   musictoolkit analyze-stems STEMDIR --bpm 129 --bar1 1.38 [-o structure.json] [--start S] [--end S]
 
-STEMDIR holds the stems as drums.wav, bass.wav and piano.wav, and optionally other.wav and vocals.wav (the horns,
-as Demucs names them; without them no bar counts as having horns). The beat is tracked with a dynamic-programming
-tracker seeded with the tempo; then each bar lists the onsets of the kick, snare and cymbals (the drum stem split by
-band), piano and bass on 6 steps a beat (swung skips land on step 4 of the beat, straight eighths on step 3). In 4/4
-swing, beat 1 is moved to where the ride's skip notes fall after beats 2 and 4 (--shift sets it instead, --straight
-turns it off). Prints the structure: comping density and its spells, where in the phrase the drums get busy, where
-the snare falls and whether it answers the piano, how the ride repeats, and how the piano's rhythm repeats.
-A 3/4 bar fails the end metrics; measure a waltz's stems on a fixed grid instead.
+STEMDIR holds the stems as drums.wav, bass.wav and piano.wav (or isolate-piano's one *_drums.wav, *_bass.wav and
+*_piano.wav), and optionally other.wav and vocals.wav (the horns, as Demucs names them; without them no bar counts as
+having horns). A measure with no value (a silent stem, too few bars) is null in the JSON. The beat is tracked with a
+dynamic-programming tracker seeded with the tempo; then each bar lists the onsets of the kick, snare and cymbals (the
+drum stem split by band), piano and bass on 6 steps a beat (swung skips land on step 4 of the beat, straight eighths
+on step 3). In 4/4 swing, beat 1 is moved to where the ride's skip notes fall after beats 2 and 4 (--shift sets it
+instead, --straight turns it off). Prints the structure: comping density and its spells, where in the phrase the drums
+get busy, where the snare falls and whether it answers the piano, how the ride repeats, and how the piano's rhythm
+repeats. A 3/4 bar fails the end metrics; measure a waltz's stems on a fixed grid instead.
 """
 
 import json
-import os
 import sys
 from collections import Counter
 
 import numpy as np
 
 from ..core import audio, peaks, spectrum
+from ..core.formats import finite
 from ..errors import InputError
 from ..rhythm import tempo
 
@@ -351,19 +352,22 @@ def report(out):
 
 
 def read_stems(folder, names=("drums", "bass", "piano", "other", "vocals")):
-    """The stems in a folder as {name: samples}, from <name>.wav; drums, bass and piano must be there."""
+    """The stems in a folder as {name: samples}, from <name>.wav or the one *_<name>.wav (`audio.stem_path`); drums,
+    bass and piano must be there."""
     out = {}
     for name in names:
-        path = os.path.join(folder, f"{name}.wav")
-        if os.path.exists(path):
-            out[name] = audio.decode(path, SR)
-        elif name in ("drums", "bass", "piano"):
-            raise InputError(f"no {name}.wav in {folder}")
+        try:
+            path = audio.stem_path(folder, name)
+        except InputError:
+            if name in ("drums", "bass", "piano"):
+                raise
+            continue
+        out[name] = audio.decode(path, SR)
     return out
 
 
 def add_arguments(p):
-    p.add_argument("stems", help="folder with drums.wav, bass.wav, piano.wav (and other.wav, vocals.wav)")
+    p.add_argument("stems", help="folder with drums.wav, bass.wav, piano.wav or one *_drums.wav, *_bass.wav, *_piano.wav (and other.wav, vocals.wav)")
     p.add_argument("--bpm", type=float, required=True, help="tempo, to seed the beat tracker")
     p.add_argument("--bar1", type=float, required=True, help="time of bar 1 in seconds")
     p.add_argument("--start", type=float, default=0.0, help="seconds to skip at the start")
@@ -383,7 +387,7 @@ def run(args):
                   args.swing, args.form, {k: getattr(args, k) for k in THRESHOLDS})
     if args.out:
         with open(args.out, "w") as fh:
-            json.dump(out, fh)
+            json.dump(finite(out), fh)
     print(report(out))
     if args.out:
         print(f"wrote {args.out}")

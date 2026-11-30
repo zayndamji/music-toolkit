@@ -209,7 +209,6 @@ def run(args):
         head.insert(-3, f"# Bars {NB + 1} to {NB + len(composed)} are written by hand ({args.composed.split('/')[-1]}), not transcribed.")
     with open(out, "w") as f:
         f.write("\n".join(head + lines + composed) + "\n")
-    dev = [abs((e[0] % 1) - 0) for e in events]
     print(len(events), "notes written;", sum(1 for x in full if x[2] is None), "rests;", dropped, "dropped (over twelve in a beat)")
     from collections import Counter
     print("beat grids:", Counter({2: "e", 3: "t", 4: "s", 6: "x", 8: "z", 12: "w"}[len(g)] for g in grid_of.values()))

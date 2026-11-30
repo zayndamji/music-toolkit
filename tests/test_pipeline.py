@@ -173,6 +173,42 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("1.02: *F5", out)
 
+    def test_perform_reads_the_first_voice_only(self):
+        quiet(["right-hand", self.s.ev.path("notes.json"), "-o", self.s.ev.path("rh-filled.json"), "-e", self.s.dir])
+        self.s.ev.write("attacks.json", [])
+        head = os.path.join(self.s.dir, "head.musicxml")
+        from musictoolkit.notation import melody_text
+        write(head, melody_text.to_musicxml("key: F\n[C7] r/1\n[F7] F4/4 A4/4 C5/4 E5!b/4 && F3/1\n[Bb7] B4/4 D5/4 F5/4 A4!b/4\n"
+                                            "[F7] F4/4 A4/4 C5/4 E5!b/4\n[C7] G4/4 B4/4 C5/4 E5/4\n"))
+        out = os.path.join(self.s.dir, "performance.json")
+        code, text = quiet(["perform", head, "1", self.s.layout, "-o", out, "-e", self.s.dir])
+        self.assertEqual(code, 0, text)
+        rh = [n for n in json.loads(read(out))["notes"] if n["hand"] == "rh"]
+        self.assertEqual([n["midi"] for n in rh], [n["p"] for n in self.s.notes])     # no F3 from the second voice
+        self.assertTrue(all(-0.2 < n["beat"] < 4 for n in rh))
+
+    def test_perform_refuses_evidence_without_velocities(self):
+        quiet(["right-hand", self.s.ev.path("notes.json"), "-o", self.s.ev.path("rh-filled.json"), "-e", self.s.dir])
+        self.s.ev.write("attacks.json", [])
+        self.s.ev.write("notes-pt.json", [])
+        head = os.path.join(self.s.dir, "head.musicxml")
+        from musictoolkit.notation import melody_text
+        write(head, melody_text.to_musicxml("key: F\n[C7] r/1\n" + "[F7] F4/4 A4/4 C5/4 E5!b/4\n" * 4))
+        out = os.path.join(self.s.dir, "performance.json")
+        code, _ = quiet(["perform", head, "1", self.s.layout, "-o", out, "-e", self.s.dir])
+        self.assertEqual(code, 1)
+        self.assertFalse(os.path.exists(out))
+
+    def test_empty_input_is_an_input_error(self):
+        self.s.ev.write("empty.json", [])
+        code, _ = quiet(["right-hand", self.s.ev.path("empty.json"), "-o", self.s.ev.path("rh.json"), "-e", self.s.dir])
+        self.assertEqual(code, 1)
+        self.assertFalse(os.path.exists(self.s.ev.path("rh.json")))
+        code, _ = quiet(["key-guess", self.s.ev.path("empty.json")])        # not audio: ffmpeg's error, one line
+        self.assertEqual(code, 1)
+        code, _ = quiet(["show-line", self.s.layout, "1", "2", os.path.join(self.s.dir, "missing.json")])
+        self.assertEqual(code, 1)
+
     def test_head_grid_counts_a_bar_in_its_own_meter(self):
         # in-head bars 1-4 at 13, 15, 16 (the 2/4 bar), 18 s; the solo from 20 s; the out-head from the solo's end
         d = self.s.dir
@@ -197,6 +233,23 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(len(g), 15)
         np.testing.assert_allclose(g, beats_in + [S0], atol=1e-6)
         self.assertEqual(len(Evidence(hout).read("beats.json")["beats"]), 15)
+
+    def test_ending_grid_refuses_an_anchor_before_the_downbeat(self):
+        code, _ = quiet(["ending-grid", self.s.ev.path("beats.json"), "4", "2", str(T0 + 1.0)])
+        self.assertEqual(code, 1)
+
+    def test_bass_line_reads_the_pitch_track_frame_step(self):
+        # a pitch track on 20 ms frames: an F2 from T0, a 120 ms gap (a stop: 0.1 s unvoiced), then F2 again to T0 + 2
+        self.s.ev.write("notes-bass.json", [{"t": T0, "e": T0 + 1.9, "p": 41, "a": 0.5}])
+        t = np.arange(T0 - 1, T0 + 8, 0.02)
+        voiced = ((t >= T0) & (t < T0 + 1.0)) | ((t >= T0 + 1.12) & (t < T0 + 2.0))
+        np.savez_compressed(self.s.ev.path("bass-f0.npz"), t=t, midi=np.full(len(t), 41.0), voiced=voiced,
+                            onsets=np.array([]), strength=np.array([]))
+        code, out = quiet(["bass-line", self.s.layout, os.path.join(self.s.dir, "bass-corr.json"), "-e", self.s.dir])
+        self.assertEqual(code, 0, out)
+        line = self.s.ev.read("bass-line.json")
+        self.assertEqual(len(line), 1)
+        self.assertAlmostEqual(line[0]["e"], T0 + 1.0, delta=0.03)
 
     def test_head_grid_refuses_empty_notes(self):
         d = self.s.dir
@@ -299,6 +352,11 @@ class KeyTest(unittest.TestCase):
         major = np.roll(key.MAJ, 3) / key.MAJ.sum()          # an Eb major profile
         self.assertEqual(key.key_scores(major)[0][1], "Eb major")
         self.assertEqual(key.chord_pcs("Am7b5"), [9, 0, 3, 7])
+
+    def test_shorter_than_a_frame(self):
+        from musictoolkit.errors import InputError
+        with self.assertRaises(InputError):
+            key.chroma(np.zeros(1000), 55, 2000)
 
     def test_tuning(self):
         S = np.ones(5)

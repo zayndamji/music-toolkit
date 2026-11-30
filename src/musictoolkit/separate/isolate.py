@@ -5,7 +5,8 @@
   musictoolkit isolate-piano trio.mp3 --model htdemucs_ft --rhythm roformer --format wav
 
 Writes <out>/<name>_piano.<fmt>; with --keep-rest <name>_no_piano.<fmt>; with --rhythm <name>_bass.<fmt> and
-<name>_drums.<fmt>; with --keep-stems <name>_stem_<drums|bass|...>.<fmt>, the main model's raw stems.
+<name>_drums.<fmt>; with --keep-stems <name>_stem_<drums|bass|...>.<fmt>, the main model's raw stems. With --format
+wav the folder serves `beats`, `downbeat`, `head-beats` and `analyze-stems` as it is (one record per folder).
 First run downloads the models (Demucs to ~/.cache/torch; BS-Roformer-SW, 667 MB, to --models,
 ~/.cache/musictoolkit/models by default). Needs the `separate` extra (and `roformer` for --rhythm roformer).
 
@@ -34,6 +35,8 @@ import tempfile
 from pathlib import Path
 
 import numpy as np
+
+from ..errors import InputError
 
 COMMAND = "isolate-piano"
 HELP = "Isolate the piano from a recording with Demucs (and the bass and drums), fully local"
@@ -77,9 +80,13 @@ def roformer_rhythm(src: Path, sr: int, length: int, models: Path) -> dict:
         sep.separate(str(src))
         out = {}
         for stem in ("bass", "drums"):
-            path = glob.glob(os.path.join(tmp, f"*({stem})*.wav"))[0]
+            found = glob.glob(os.path.join(tmp, f"*({stem})*.wav"))
+            if not found:
+                raise InputError(f"{ROFORMER} wrote no {stem} stem for {src}")
+            path = found[0]
             x, fs = sf.read(path, always_2d=True, dtype="float32")
-            assert fs == sr, (path, fs)
+            if fs != sr:
+                raise InputError(f"{ROFORMER}'s {stem} stem is at {fs} Hz, not the {sr} Hz asked for")
             x = torch.from_numpy(x.T.copy())
             x = x[:, :length] if x.shape[1] >= length else torch.nn.functional.pad(x, (0, length - x.shape[1]))
             out[stem] = x

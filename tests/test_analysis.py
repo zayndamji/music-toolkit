@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 import os
 import tempfile
 import unittest
@@ -7,6 +8,7 @@ import warnings
 
 import numpy as np
 
+from musictoolkit import cli
 from musictoolkit.analysis import profile, stems, timeline
 from musictoolkit.errors import InputError
 from musictoolkit.rhythm import tempo
@@ -33,6 +35,13 @@ def clicks(seconds, bpm=BPM, start=0.5, seed=0, swing=True):
         t += beat
         k += 1
     return x
+
+
+def write_wav(path, x):
+    import wave
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(SR)
+        w.writeframes((np.clip(x, -1, 1) * 32767).astype("<i2").tobytes())
 
 
 class TempoTest(unittest.TestCase):
@@ -82,12 +91,46 @@ class TimelineTest(unittest.TestCase):
         on = r["swing_offbeat_pos_by_chorus"]
         self.assertTrue(all(v is None or 0.6 < v < 0.72 for v in on))
 
+    def test_bar_1_before_the_track(self):
+        # bar 1 a quarter beat before 0 s (a pickup cut off): its frames clip to 0 s instead of wrapping to the end
+        x = clicks(30, start=0.125)
+        with tempfile.TemporaryDirectory() as d, warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            wav, out = os.path.join(d, "t.wav"), os.path.join(d, "t.json")
+            write_wav(wav, x)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(cli.main(["analyze-timeline", wav, "--bpm", "120", "--bar1", "-0.125", "--form", "4", "-o", out]), 0)
+            with open(out) as f:
+                text = f.read()
+        r = json.loads(text)
+        self.assertEqual(r["bar1"], -0.125)
+        self.assertGreater(r["series"]["total_db"][0], -60)          # bar 1's energy measured from 0 s, not lost
+
 
 class StemsTest(unittest.TestCase):
     def test_read_stems_needs_the_rhythm_section(self):
         with tempfile.TemporaryDirectory() as d:
             with self.assertRaises(InputError):
                 stems.read_stems(d)
+
+    def test_isolate_piano_names_and_null_for_nan(self):
+        # isolate-piano's file names, and a silent piano: its correlations have no value, written as null, not NaN
+        band = clicks(40)
+        rng = np.random.default_rng(1)
+        with tempfile.TemporaryDirectory() as d, warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            write_wav(os.path.join(d, "rec_drums.wav"), band)
+            write_wav(os.path.join(d, "rec_bass.wav"), band * 0.5 + 0.01 * rng.standard_normal(len(band)).astype(np.float32))
+            write_wav(os.path.join(d, "rec_piano.wav"), np.zeros(len(band), np.float32))
+            write_wav(os.path.join(d, "rec_no_piano.wav"), band)
+            self.assertEqual(sorted(stems.read_stems(d)), ["bass", "drums", "piano"])
+            out = os.path.join(d, "s.json")
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(cli.main(["analyze-stems", d, "--bpm", "120", "--bar1", "0.5", "--form", "8", "-o", out]), 0)
+            with open(out) as f:
+                text = f.read()
+        self.assertNotIn("NaN", text)
+        self.assertIsNone(json.loads(text)["corr_piano_drumcomp"])
 
     def test_without_horn_stems(self):
         band = clicks(60)

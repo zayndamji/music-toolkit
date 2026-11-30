@@ -23,6 +23,7 @@ import shutil
 import numpy as np
 
 from ..core.chart import Layout
+from ..errors import InputError
 
 COMMAND = "ending-grid"
 HELP = "Slow a section's grid into its last chord: tracked beats while they hold, then geometric beats to each anchor"
@@ -42,9 +43,6 @@ def add_arguments(p):
 
 
 def run(args):
-    import json, os, shutil, sys
-    import numpy as np
-
     path, B, trusted = args.beats, args.beats_per_bar, args.trusted
     anchors = list(args.anchors)
     LAY = Layout(args.layout) if args.layout else None
@@ -79,7 +77,8 @@ def run(args):
     for j, a in enumerate(anchors):
         n = beats_in(trusted + 1 + j)
         span = a - beats[-1]
-        assert span > 0, f"anchor {a} is before the bar's downbeat {beats[-1]:.3f}"
+        if span <= 0:
+            raise InputError(f"anchor {a} is not after the bar's downbeat {beats[-1]:.3f}")
         r = ratio(L, span, n)
         for k in range(1, n + 1):
             L *= r; beats.append(beats[-1] + L)

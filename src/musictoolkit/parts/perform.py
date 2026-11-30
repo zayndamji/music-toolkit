@@ -7,7 +7,7 @@ belongs to the section before); --no-smooth: the grid is smooth already; --lh-to
 
 HEAD.musicxml is the built lead sheet; FIRST is the printed measure of the solo's pickup bar (bar 0 of
 `quantize-line`, three beats before the beat grid's first downbeat). Every measure from FIRST to the last one
-to FIRST + --bars is read. Evidence, by fixed name: notes-pt.json (piano model:
+to FIRST + --bars is read, its first voice only (up to a <backup>). Evidence, by fixed name: notes-pt.json (piano model:
 onsets, ends, velocities), notes.json (basic-pitch), attacks.json (`attacks`, with the pitches struck),
 levels.npz (per-semitone level in dB), beats.json (the record's beat grid, in this file's time).
 
@@ -32,13 +32,13 @@ The beat grid is smoothed first (a local line through nine beats): tracked beats
 """
 
 import json
-import os
 import re
 
 import numpy as np
 
 from ..core.chart import Layout, root_of
 from ..core.evidence import Evidence, add_evidence_argument
+from ..errors import InputError
 
 COMMAND = "perform"
 HELP = "The performance of a transcribed section: every notated note as played, with the left hand, bass and drums"
@@ -81,7 +81,8 @@ def run(args):
         a, b = np.polyfit(idx[lo:hi], RAW[lo:hi], 1)
         GB[i] = a * i + b
     if not args.smooth: GB = RAW.copy()
-    assert np.all(np.diff(GB) > 0)
+    if not np.all(np.diff(GB) > 0):
+        raise InputError(f"{ev.path('beats.json')}: the beats are not in order" + (" after smoothing (try --no-smooth)" if args.smooth else ""))
     beat_of = lambda t: float(np.interp(t, GB, idx) - OFF)        # beat 0 = chorus 1's downbeat
     time_of = lambda b: float(np.interp(b + OFF, idx, GB))
     grid_jitter = 1000 * np.std(RAW - GB)
@@ -94,8 +95,11 @@ def run(args):
     notated = []                      # {bar, pos (beats in bar), len, midi}
     held = {}
     for m in range(FIRST, FIRST + SOLO_BARS + 1):
+        if m not in measures:
+            raise InputError(f"{XML} has no measure {m} (the section is measures {FIRST} to {FIRST + SOLO_BARS})")
         pos = 0.0
-        for n in re.findall(r"<note\b[^>]*>(.*?)</note>", measures[m], re.S):
+        body = measures[m].split("<backup>")[0]         # the line's voice only: a second voice or staff follows <backup>
+        for n in re.findall(r"<note\b[^>]*>(.*?)</note>", body, re.S):
             d = int(re.search(r"<duration>(\d+)", n).group(1)) / div
             chord = "<chord/>" in n
             start = last if chord else pos
@@ -167,11 +171,15 @@ def run(args):
 
     # velocity from level where the piano model had no note: level = alpha*a + beta*pitch + c, fitted on the rest
     fit = [n for n in notated if n["a"] is not None and n["lvl"] is not None]
+    if not notated:
+        raise InputError(f"no notes in measures {FIRST} to {FIRST + SOLO_BARS} of {XML}")
+    if not fit:
+        raise InputError("no notated note has both a piano-model velocity (notes-pt.json) and a level (levels.npz) to fit dynamics on")
     X = np.array([[n["a"], n["midi"], 1.0] for n in fit]); Y = np.array([n["lvl"] for n in fit])
     alpha, beta, c0 = np.linalg.lstsq(X, Y, rcond=None)[0]
     for n in notated:
         if n["a"] is None:
-            n["a"] = float(np.clip((n["lvl"] - beta * n["midi"] - c0) / alpha, 0.1, 0.95)) if n["lvl"] is not None else float(np.median(Y * 0 + [m["a"] for m in fit]))
+            n["a"] = float(np.clip((n["lvl"] - beta * n["midi"] - c0) / alpha, 0.1, 0.95)) if n["lvl"] is not None else float(np.median([m["a"] for m in fit]))
             n["est"] = True
 
     # length: how long the note is held. Measured on two records (2026-11-28), a pianist's notes are still sounding when
@@ -289,6 +297,8 @@ def run(args):
     # run about 30 ms ahead of both models, which agree within 4 ms. So the absolute offset to the band isn't measurable
     # here; the soloist's timing is kept relative to it, with the median on-beat note on the beat.
     on_beat = [n["b"] - round(n["b"]) for n in notated if abs(n["b"] - round(n["b"])) < 0.2]
+    if not on_beat:
+        raise InputError("no right-hand note within 0.2 beat of a beat, to centre the soloist's timing on")
     SHIFT = float(np.median(on_beat))
     for n in notated: n["b"] -= SHIFT
     # the left hand keeps the piano model's own ends (they follow the pedal): its comping chords are often short, and the
@@ -350,7 +360,7 @@ def run(args):
     print(f"grid: smoothing moved beats by {grid_jitter:.1f} ms (SD); on-beat notes moved {1000 * SHIFT * float(np.median(np.diff(GB))):+.1f} ms to centre on the beat")
     print(f"right hand: {len(notated)} notes; onsets from the piano model {how['pt']}, basic-pitch {how['bp']}, an attack {how['att']}, none {how['none']} "
           f"({(len(notated) - how['none']) / len(notated):.0%} matched); velocity estimated from level for {sum(1 for n in notated if n.get('est'))}")
-    for name, ts in (("as played", played), ("as written + local offset", grid), ("as written", plain)):
+    for name, ts in (("as played", played), ("as written + local offset", grid), ("as written", plain)) if len(at) else ():
         bias, mad, p90, cov = err_ms(ts)
         print(f"  against the attack detector, {name}: bias {bias:+.1f} ms, spread around it median {mad:.1f} ms, 90th pct {p90:.1f} ms, {cov:.0%} within 80 ms")
     offs = [n["b"] - np.floor(n["b"] + 1e-9) for n in notated]
@@ -358,7 +368,8 @@ def run(args):
     print(f"  dynamics: level = {alpha:.1f} dB x velocity {beta:+.2f} dB/semitone; velocity vs level r {r:.2f}; "
           f"velocity 5/50/95th pct {np.percentile([127 * n['a'] for n in notated], [5, 50, 95]).round().astype(int).tolist()} "
           f"(spread {alpha * (np.percentile([n['a'] for n in notated], 95) - np.percentile([n['a'] for n in notated], 5)):.0f} dB)")
-    print(f"left hand: {len(lh)} notes ({len(lh) / SOLO_BARS:.1f} a bar; {from_bp} basic-pitch's alone), median pitch {int(np.median([x['p'] for x in lh]))}; dropped " +
+    print(f"left hand: {len(lh)} notes ({len(lh) / max(1, SOLO_BARS):.1f} a bar; {from_bp} basic-pitch's alone), "
+          f"median pitch {int(np.median([x['p'] for x in lh])) if lh else '-'}; dropped " +
           ", ".join(f"{v} {k}" for k, v in drop.items()))
     print("right-hand note ends: " + ", ".join(f"{k} {v}" for k, v in sorted(held_why.items(), key=lambda kv: str(kv[0]))))
     print(f"wrote {OUT}: {len(out)} notes, level {level_ref}" + "".join(f"; {k} {len(doc[k])}" for k in ("bass", "drums") if k in doc))

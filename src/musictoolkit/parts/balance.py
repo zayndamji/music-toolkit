@@ -136,3 +136,6 @@ def run(args):
             json.dump({"hands": new, "measured": {"take": take, "notes": len(rows), "lhAgainstRh": round(off, 2),
                        "dynamics": {k: round(v["ratio"], 3) for k, v in fit.items()}}}, open(f"{tune}/balance.json", "w"), indent=1)
             print(f"  wrote {tune}/balance.json; rebuild to apply, then record and check again")
+    elif write:
+        print(f"  balance.json not written: both hands need 20 measured notes (right {sum(1 for x in rows if x[0] == 'rh')}, "
+              f"left {sum(1 for x in rows if x[0] == 'lh')})")

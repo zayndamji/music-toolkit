@@ -14,6 +14,7 @@ import numpy as np
 
 from ..core.evidence import Evidence, add_evidence_argument
 from ..core.formats import read_json, write_json
+from ..errors import InputError
 
 COMMAND = "right-hand"
 HELP = "Pick the right-hand line out of a piano transcription as one best path"
@@ -36,6 +37,8 @@ def run(args):
     notes = read_json(args.notes)
     pos = Evidence(args.evidence).grid().beat_of
     notes = [n for n in notes if n["e"] - n["t"] >= 0.04]
+    if not notes:
+        raise InputError(f"{args.notes} has no notes of 40 ms or longer")
     cl, cur = [], [notes[0]]
     for n in notes[1:]:
         if n["t"] - cur[0]["t"] < 0.04: cur.append(n)

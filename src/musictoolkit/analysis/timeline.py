@@ -12,7 +12,8 @@ onsets on 6 steps a beat and hits, and from those:
 - accents: cymbal strength on each beat per chorus, and the spread of onset strengths
 - cymbal sustain and brightness, crashes, fills, comping register and sustain
 - the same per chorus and per bar of the form
-The JSON also holds the per-bar series (energy per band, hits, fills, crashes: the track's arc) and grids.
+The JSON also holds the per-bar series (energy per band, hits, fills, crashes: the track's arc) and grids; a measure
+with no value (a band silent throughout, too few bars) is null.
 --bpm and --bar1 come from analyze-profile, or from wherever the beat grid is known.
 """
 
@@ -21,6 +22,7 @@ import json
 import numpy as np
 
 from ..core import audio, peaks, spectrum
+from ..core.formats import finite
 
 COMMAND = "analyze-timeline"
 HELP = "Follow a track bar by bar: variety, timing, swing, accents, dynamics, fills and crashes per chorus"
@@ -57,6 +59,7 @@ def measure(x, bpm, bar1, form=32, beats=4, max_bars=0, label="", track=""):
         nb = min(nb, max_bars)
     P = S ** 2
     fr = lambda t: int(round(t * fps))
+    fr0 = lambda t: max(0, fr(t))                  # a frame index, clipped to the track's start
 
     # Beat tracking: every 2 bars, the offset within +-1/4 beat of the last one that best fits a beat grid.
     full = spectrum.band_flux(S, f, 40, 11000)
@@ -99,11 +102,11 @@ def measure(x, bpm, bar1, form=32, beats=4, max_bars=0, label="", track=""):
         env = spectrum.band_flux(S, f, lo, hi)
         sel = (f >= lo) & (f < hi)
         pw = P[:, sel].sum(1)
-        band_energy[name] = np.array([10 * np.log10(pw[fr(starts[b]):fr(ends[b])].sum() + 1e-9) for b in range(nb)])
+        band_energy[name] = np.array([10 * np.log10(pw[fr0(starts[b]):fr0(ends[b])].sum() + 1e-9) for b in range(nb)])
         g = np.zeros((nb, steps))
         for b in range(nb):
             for s in range(steps):
-                i = fr(starts[b] + s * (ends[b] - starts[b]) / steps)
+                i = fr0(starts[b] + s * (ends[b] - starts[b]) / steps)
                 g[b, s] = env[max(0, i - 2):i + 3].max() if i < len(env) else 0
         grids[name] = g
         t, h = _peaks(env, env.mean() + env.std())
@@ -198,13 +201,13 @@ def measure(x, bpm, bar1, form=32, beats=4, max_bars=0, label="", track=""):
     sel = (f >= 3000) & (f < 11000)
     hp = P[:, sel].sum(1)
     cen = (P[:, sel] * f[sel]).sum(1) / (hp + 1e-12)
-    sus = np.array([float(np.median(hp[fr(starts[b]):fr(ends[b])]) / (hp[fr(starts[b]):fr(ends[b])].max() + 1e-12)) for b in range(nb)])
-    cent = np.array([float(np.average(cen[fr(starts[b]):fr(ends[b])], weights=hp[fr(starts[b]):fr(ends[b])] + 1e-12)) for b in range(nb)])
+    sus = np.array([float(np.median(hp[fr0(starts[b]):fr0(ends[b])]) / (hp[fr0(starts[b]):fr0(ends[b])].max() + 1e-12)) for b in range(nb)])
+    cent = np.array([float(np.average(cen[fr0(starts[b]):fr0(ends[b])], weights=hp[fr0(starts[b]):fr0(ends[b])] + 1e-12)) for b in range(nb)])
 
     crash = np.zeros(nb)
     for b in range(1, nb):
-        first = hp[fr(starts[b]):fr(starts[b] + beat)].sum()
-        prv = hp[fr(starts[b - 1]):fr(starts[b])].sum() / nbeat
+        first = hp[fr0(starts[b]):fr0(starts[b] + beat)].sum()
+        prv = hp[fr0(starts[b - 1]):fr0(starts[b])].sum() / nbeat
         crash[b] = 10 * np.log10((first + 1e-12) / (prv + 1e-12))
 
     hu = (hits["upper"] + hits["lowmid"]).astype(float)
@@ -213,9 +216,9 @@ def measure(x, bpm, bar1, form=32, beats=4, max_bars=0, label="", track=""):
 
     lo_sel = (f >= 250) & (f < 700); hi_sel = (f >= 700) & (f < 2000)
     lp, hpp = P[:, lo_sel].sum(1), P[:, hi_sel].sum(1)
-    reg = np.array([10 * np.log10(hpp[fr(starts[b]):fr(ends[b])].sum() / (lp[fr(starts[b]):fr(ends[b])].sum() + 1e-12)) for b in range(nb)])
+    reg = np.array([10 * np.log10(hpp[fr0(starts[b]):fr0(ends[b])].sum() / (lp[fr0(starts[b]):fr0(ends[b])].sum() + 1e-12)) for b in range(nb)])
     mp = P[:, (f >= 250) & (f < 1500)].sum(1)
-    msus = np.array([float(np.median(mp[fr(starts[b]):fr(ends[b])]) / (mp[fr(starts[b]):fr(ends[b])].max() + 1e-12)) for b in range(nb)])
+    msus = np.array([float(np.median(mp[fr0(starts[b]):fr0(ends[b])]) / (mp[fr0(starts[b]):fr0(ends[b])].max() + 1e-12)) for b in range(nb)])
 
     out["cymbal"] = {"sustain_mean": round(float(sus[alive].mean()), 3), "sustain_sd": round(float(sus[alive].std()), 3),
                      "centroid_mean": round(float(cent[alive].mean())), "centroid_sd": round(float(cent[alive].std()))}
@@ -274,7 +277,7 @@ def run(args):
                   args.label, args.track)
     if args.out:
         with open(args.out, "w") as fh:
-            json.dump(out, fh)
+            json.dump(finite(out), fh)
     print(args.label, "ok", out["tempo"])
     if args.out:
         print(f"wrote {args.out}")

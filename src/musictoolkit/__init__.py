@@ -2,4 +2,4 @@
 
 __version__ = "0.2.0"
 
-MODULES = ("core", "separate", "notes", "rhythm", "harmony", "notation", "parts", "analysis", "review")
+MODULES = ("core", "separate", "notes", "rhythm", "harmony", "notation", "parts", "analysis", "review", "transcription")

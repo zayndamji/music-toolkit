@@ -59,7 +59,8 @@ def run(args):
     first_b = 0.0 if SKIP0 else LAY.downbeat(0)
     last_b = LAY.downbeat(NB + 1)
     raw = [n for n in ev.read("notes-bass.json") if LOW - 12 <= n["p"] <= HIGH + 12]
-    F0 = np.load(ev.path("bass-f0.npz")) if ev.exists("bass-f0.npz") else None
+    F0 = dict(np.load(ev.path("bass-f0.npz"))) if ev.exists("bass-f0.npz") else None     # decompressed once
+    DT = float(np.median(np.diff(F0["t"]))) if F0 is not None and len(F0["t"]) > 1 else 0.0116    # seconds per frame
 
     # --- one voice ----------------------------------------------------------------------------------------------
     def stem_pitch(t, span=(0.04, 0.2)):
@@ -76,7 +77,7 @@ def run(args):
     if F0 is not None:
         for t, s in zip(F0["onsets"], F0["strength"]): cands.append([float(t), "stem", [], float(s)])
         # pitch moves: a new rounded pitch held 0.12 s (frames every ~11.6 ms)
-        fr = np.round(F0["midi"]).astype(int); v = F0["voiced"]; hold = int(round(0.12 / float(np.median(np.diff(F0["t"])))))
+        fr = np.round(F0["midi"]).astype(int); v = F0["voiced"]; hold = int(round(0.12 / DT))
         k = 1
         while k < len(fr) - hold:
             if v[k] and v[k - 1] and fr[k] != fr[k - 1] and np.all(fr[k:k + hold] == fr[k]) and np.all(v[k:k + hold]):
@@ -116,7 +117,7 @@ def run(args):
         run = 0
         for k in range(len(vv)):
             run = run + 1 if not vv[k] else 0
-            if run * 0.0116 >= 0.1: return float(tt[k - run + 1])
+            if run * DT >= 0.1: return float(tt[k - run + 1])
         return until
     med_a = float(np.median([n["a"] for n in line if n["a"] is not None])) if any(n["a"] is not None for n in line) else 0.3
     med_s = float(np.median([n["level"] for n in line if n["a"] is None and n["level"] > 0])) if any(n["a"] is None and n["level"] > 0 for n in line) else 1.0

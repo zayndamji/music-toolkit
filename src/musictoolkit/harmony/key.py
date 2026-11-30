@@ -25,6 +25,7 @@ import numpy as np
 
 from ..core import audio
 from ..core.pitch import NAMES
+from ..errors import InputError
 
 COMMAND = "key-guess"
 HELP = "Guess a recording's key from its pitch-class profile, and fit a chart's transposition to it"
@@ -37,6 +38,8 @@ ROOTS = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 
 def chroma(x, lo, hi, n=8192, hop=2048, ref=440.0):
     """(mean magnitude per bin, MIDI pitch per bin) of the bins from lo to hi Hz, over every frame of x (at 11025 Hz)."""
+    if len(x) < n:
+        raise InputError(f"{len(x) / SR:.2f} s of audio is shorter than one {n / SR:.2f} s frame")
     frames = np.lib.stride_tricks.sliding_window_view(x, n)[::hop] * np.hanning(n)
     S = np.abs(np.fft.rfft(frames, axis=1)).mean(0)
     f = np.fft.rfftfreq(n, 1 / SR)
@@ -116,7 +119,9 @@ def add_arguments(p):
 
 def run(args):
     for t in args.tracks:
-        x = audio.decode(t, SR, start=args.skip, duration=args.seconds or None)
+        whole = audio.decode(t, SR, start=0)                 # decoded once: the measured span and the ending
+        a = int(round(args.skip * SR))
+        x = whole[a:a + int(round(args.seconds * SR))] if args.seconds else whole[a:]
         S, m = chroma(x, 55, 2000)
         off = tuning(S, m)
         c = profile(S, m, off)
@@ -126,9 +131,9 @@ def run(args):
         bass = [NAMES[i] for i in np.argsort(b)[::-1][:3]]
         print(f"{t}\n  key: " + ", ".join(f"{n} ({s:.2f})" for s, n in scores[:3]) +
               f"\n  bass pitch classes: {' '.join(bass)}   tuning offset: {off * 100:+.0f} cents")
-        whole = audio.decode(t, SR, start=0)
         env = np.convolve(np.abs(whole), np.ones(1024) / 1024, "same")
-        end = np.where(env > env.max() * 0.05)[0][-1]
+        loud = np.where(env > env.max() * 0.05)[0]
+        end = loud[-1] if len(loud) else len(whole)
         seg = whole[max(0, end - 4 * SR):end]
         Se, me = chroma(seg, 55, 2000)
         Sbe, mbe = chroma(seg, 40, 180)

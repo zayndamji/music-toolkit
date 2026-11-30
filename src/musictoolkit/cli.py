@@ -6,7 +6,8 @@
 Conventions every command follows:
 - Inputs are positional arguments; the output is -o/--out, defaulting to a name next to the input.
 - Settings are long flags named for what they set, each with a default; nothing is read from the environment.
-- A command prints one line per file it writes. A problem with the input stops it with a one-line message (exit 1).
+- A command prints one line per file it writes. A problem with the input (InputError, a missing file, a failed
+  ffmpeg run) stops it with a one-line message (exit 1).
 
 A command lives in its module as COMMAND (its name), HELP (one line), add_arguments(parser) and run(args). Modules
 that need heavy libraries (torch, librosa) import them inside run, so --help stays fast. List the module in
@@ -15,6 +16,7 @@ COMMAND_MODULES to add it.
 
 import argparse
 import importlib
+import subprocess
 import sys
 
 from . import __version__
@@ -89,8 +91,17 @@ def main(argv=None) -> int:
     try:
         return args.run(args) or 0
     except InputError as e:
-        print(f"musictoolkit {args.command}: {e}", file=sys.stderr)
-        return 1
+        message = str(e)
+    except FileNotFoundError as e:
+        message = f"{e.filename}: {e.strerror or 'not found'}" if e.filename else str(e)
+    except subprocess.CalledProcessError as e:
+        message = f"{e.cmd[0] if isinstance(e.cmd, (list, tuple)) else e.cmd} failed (exit {e.returncode})"
+        err = e.stderr.decode(errors="replace") if isinstance(e.stderr, bytes) else (e.stderr or "")
+        lines = [l.strip() for l in err.splitlines() if l.strip()]
+        if lines:
+            message += ": " + lines[-1]
+    print(f"musictoolkit {args.command}: {message}", file=sys.stderr)
+    return 1
 
 
 if __name__ == "__main__":
