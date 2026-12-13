@@ -43,6 +43,7 @@ drums?}, bars numbered as the lead sheet's measures (`perform` has the details).
 
 import json
 import os
+import re
 import tempfile
 
 from .. import cli
@@ -50,6 +51,28 @@ from ..errors import InputError
 
 COMMAND = "build-transcription"
 HELP = "Build a transcription's lead sheet and performance from its evidence and transcription.json"
+
+
+# Conventional abbreviations for a part's later systems; any other instrument takes each word's first three letters.
+ABBREVIATIONS = {"piano": "Pno.", "tenor saxophone": "Ten. Sax.", "tenor sax": "Ten. Sax.", "alto saxophone": "Alto Sax.",
+                 "alto sax": "Alto Sax.", "baritone saxophone": "Bar. Sax.", "soprano saxophone": "Sop. Sax.", "trumpet": "Tpt.",
+                 "trombone": "Tbn.", "clarinet": "Cl.", "flute": "Fl.", "guitar": "Gtr.", "vibraphone": "Vib."}
+
+
+def name_soloist(xml_path, chart_path):
+    """Name the lead sheet's first part for the soloist (the chart's `transcription.instrument`), with its abbreviation,
+    so a score of several parts says which staff is which."""
+    with open(chart_path) as f:
+        instrument = (json.load(f).get("transcription") or {}).get("instrument")
+    if not instrument: return
+    name = " ".join(w.capitalize() for w in instrument.replace("saxophone", "sax").split())     # "Tenor Sax", as parts are labelled
+    abbr = ABBREVIATIONS.get(instrument.lower()) or " ".join(w[:3].capitalize() + "." for w in instrument.split())
+    with open(xml_path) as f:
+        xml = f.read()
+    xml = re.sub(r'(<score-part id="P1">)<part-name>[^<]*</part-name>(?:<part-abbreviation>[^<]*</part-abbreviation>)?',
+                 rf"\1<part-name>{name}</part-name><part-abbreviation>{abbr}</part-abbreviation>", xml, count=1)
+    with open(xml_path, "w") as f:
+        f.write(xml)
 
 
 def add_arguments(p):
@@ -162,3 +185,4 @@ def run(args):
         tool("left-hand-staff", xml, here("performance.json"), here("chart.json"))
     if merged.get("bass") or merged.get("drums"):              # the record's parts on staves of their own, stacked under it
         tool("part-staves", xml, here("performance.json"), here("chart.json"))
+    name_soloist(xml, here("chart.json"))

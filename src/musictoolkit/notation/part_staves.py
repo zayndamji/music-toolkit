@@ -29,6 +29,7 @@ PARTS = {
              "<transpose><diatonic>0</diatonic><chromatic>0</chromatic><octave-change>-1</octave-change></transpose>"),
     "drums": ("P-drums", "Drums", "<clef><sign>percussion</sign></clef>", ""),
 }
+ABBREVIATIONS = {"Bass": "Bs.", "Drums": "Dr."}
 KIT = {"kick": ("F", 4, None), "pedal": ("D", 4, "x"), "brushTap": ("C", 5, None), "brush": ("C", 5, "slash"),
        "snare": ("C", 5, None), "ride": ("F", 5, "x"), "crash": ("A", 5, "x"), "hihat": ("G", 5, "x")}
 
@@ -120,7 +121,7 @@ def run(args):
             if num == int(measures[0][0]):
                 attrs = f"<divisions>{DIV}</divisions>{attrs}{clef}{transpose}"
             body.append(f'<measure number="{num}">{f"<attributes>{attrs}</attributes>" if attrs else ""}{bar_xml(part, num, by_bar.get(num, []))}</measure>')
-        xml = xml.replace("</part-list>", f'<score-part id="{pid}"><part-name>{name}</part-name></score-part></part-list>', 1)
+        xml = xml.replace("</part-list>", f'<score-part id="{pid}"><part-name>{name}</part-name><part-abbreviation>{ABBREVIATIONS[name]}</part-abbreviation></score-part></part-list>', 1)
         xml = xml.replace("</score-partwise>", f'<part id="{pid}">{"".join(body)}</part></score-partwise>', 1)
         added.append(f"{name} ({len(perf[part])} notes in {len(by_bar)} bars)")
     with open(args.musicxml, "w") as f:
