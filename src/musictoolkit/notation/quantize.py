@@ -10,7 +10,8 @@ when the line is one chorus (a head), else each chorus starts "Ch1", "Ch2"...
 
   musictoolkit quantize-line rh-filled.json LAYOUT.json -o line.txt [--corrections C.json] [--composed C.txt] [-e EVIDENCE]
 
-Reads the section's levels.npz (note ends) and beats.json."""
+Reads the section's beats.json, and levels.npz for a piano's note ends (a horn's line, from `horn-line`, carries its
+own)."""
 
 import numpy as np
 
@@ -25,13 +26,15 @@ HELP = "Quantize a transcribed line onto its beat grid and write it in the melod
 
 
 def add_arguments(p):
-    p.add_argument("line", help="the line (rh-filled.json)")
+    p.add_argument("line", help="the line (a pianist's rh-filled.json, a horn's line.json)")
     p.add_argument("layout", help="the section's layout chart")
     p.add_argument("-o", "--out", required=True, help="the melody text file to write")
     p.add_argument("--corrections", help="bars written out by hand ({\"bars\": {bar: {\"notes\": [[start, name, length], ...]}}})")
     p.add_argument("--composed", help="melody text lines written by hand, appended after the transcribed bars")
     p.add_argument("--bars", type=int, help="bars after the pickup bar, a whole number of choruses (default one chorus)")
     p.add_argument("--label", help="the first section's label when the line is one chorus (default the layout's)")
+    p.add_argument("--twin", type=float, default=0.3, help="the same pitch twice within this many beats is one note (default 0.3, for "
+                   "the piano models' double detections; a horn line, whose repeats are tongued attacks, takes less)")
     add_evidence_argument(p)
 
 
@@ -45,10 +48,13 @@ def run(args):
     if args.composed:
         with open(args.composed) as f:
             composed = [l.rstrip() for l in f if l.strip() and not l.startswith("#")]
-    lv = np.load(ev.path("levels.npz")); SEMI, LP0, LHOP, LSR, LT0 = lv["semi"], int(lv["p0"]), int(lv["hop"]), int(lv["sr"]), float(lv["t0"])
+    # a piano's line ends where its pitch's level falls (levels.npz); a horn's line (horn-line) carries its own ends
+    lv = np.load(ev.path("levels.npz")) if ev.exists("levels.npz") else None
+    if lv is not None: SEMI, LP0, LHOP, LSR, LT0 = lv["semi"], int(lv["p0"]), int(lv["hop"]), int(lv["sr"]), float(lv["t0"])
     tpos = ev.grid().beat_of
     def sound_end(r):
         """Beat position where the note's pitch falls 12 dB under its peak (pedal-free), at most two beats on."""
+        if lv is None: return r["be"]
         k = r["p"] - LP0
         if not 0 <= k < SEMI.shape[0]: return r["be"]
         i0 = int((r["t"] - LT0) * LSR / LHOP); i1 = min(SEMI.shape[1], i0 + int(1.0 * LSR / LHOP))
@@ -58,10 +64,10 @@ def run(args):
         below = np.where(seg[pk:] < peak - 12)[0]
         t_end = r["t"] + ((pk + below[0]) if len(below) else len(seg)) * LHOP / LSR
         return min(tpos(t_end), r["b"] + 2)
-    # the same pitch detected twice within 0.3 beat is one note (the louder onset's time, the later end)
+    # the same pitch detected twice within --twin beat is one note (the louder onset's time, the later end)
     rh.sort(key=lambda r: r["t"]); dd = []
     for r in rh:
-        twin = next((q for q in dd[-4:] if q["p"] == r["p"] and abs(q["b"] - r["b"]) < 0.3), None)
+        twin = next((q for q in dd[-4:] if q["p"] == r["p"] and abs(q["b"] - r["b"]) < args.twin), None)
         if twin:
             if r["a"] > twin["a"]: twin.update({k: r[k] for k in ("t", "b", "a")})
             twin["be"] = max(twin["be"], r["be"]); twin["e"] = max(twin["e"], r["e"])

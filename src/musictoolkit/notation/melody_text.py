@@ -58,6 +58,7 @@ KINDS = {
     "sus4": ("suspended-fourth", []), "7sus4": ("dominant", [(4, 0, "add"), (3, 0, "subtract")]),
     "7(b13)": ("dominant", [(13, -1, "add")]), "7(b9b13)": ("dominant", [(9, -1, "add"), (13, -1, "add")]),
     "7(#5#9)": ("augmented-seventh", [(9, 1, "add")]), "7(b5)": ("dominant", [(5, -1, "alter")]),
+    "7(#9#5)": ("augmented-seventh", [(9, 1, "add")]), "7(b9#5)": ("augmented-seventh", [(9, -1, "add")]),
     "13(b9)": ("dominant-13th", [(9, -1, "add")]), "maj7(#11)": ("major-seventh", [(11, 1, "add")]),
     "mMaj7": ("major-minor", []), "m(maj7)": ("major-minor", []), "m11": ("minor-11th", []),
     "7alt": ("augmented-seventh", [(9, 1, "add")]),

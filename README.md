@@ -65,12 +65,15 @@ musictoolkit text-to-musicxml head.txt      # a typed melody to MusicXML
 | `beats`, `downbeat` | A solo's beat grid from the drum and bass stems, and which beat is beat 1 |
 | `head-beats`, `head-grid` | Grids for the heads around a solo, anchored to it and refined onto the soloist's playing |
 | `ending-grid`, `regrid` | A ritardando into the last chord; stored beats worked out again after a grid changes |
+| `rubato-grid` | A grid for a passage out of time (a rubato intro, a free ending): the chart's chords aligned to the band's harmony |
 | `piano-notes`, `basic-pitch-notes` | Notes from the two note models (ByteDance piano transcription, Spotify basic-pitch) |
 | `attacks` | Attacks in the piano stem and the pitches struck at each |
 | `right-hand`, `merge-lines`, `rescue` | The right-hand line: one best path through each model's notes, the two joined, gaps filled at uncovered attacks |
+| `line-pitch`, `horn-line` | A one-voice soloist's line (saxophone, trumpet): pYIN on its stem, checked against basic-pitch and the stem's levels for octave errors and other instruments' bleed |
 | `bass-pitch`, `bass-line` | The record's bass as one line, from the model's notes and the stem's pYIN pitch |
 | `drum-hits` | The record's drums as kit hits (brushTap, brush, pedal, kick, ride, crash) |
 | `perform` | A section's performance: every notated note as played (timing, velocity, length), the left hand, bass and drums |
+| `perform-line` | The same for a one-voice soloist: every notated note at its played time, length and level, with the bass and drums |
 | `build-transcription` | A transcription folder built from its evidence into head.txt, head.musicxml and performance.json |
 | `balance` | The hands' balance calibrated against the record from a rendered take |
 
@@ -108,6 +111,24 @@ beat = grid.BeatGrid.read("beats.json").beat_of(12.5)
 8. **Build.** A `transcription.json` in the tune folder names the sections, their evidence, layouts and corrections files, and the order of the printed bars (`build-transcription --help` has the format). `musictoolkit build-transcription TUNEDIR` writes head.txt, head.musicxml and performance.json.
 9. **Review.** `review TUNEDIR SECTION FROM TO` bar by bar, with `show-evidence` and `line-report` in the section's folder. Write whole bars into its corrections file (`add-corrections` takes compact lines) and build again. Both models over one; a note only the piano model hears an octave over one both hear is its doubling; then the line's continuity; then the written melody.
 10. **Balance.** Render the performance with both hands and nothing else, as played, then `balance TUNEDIR TAKE --write`, build again, render again and run it without `--write`: dynamics near x1.00, the left hand near 0 dB against the right.
+
+## Transcribing a horn solo
+
+A saxophone or trumpet is one voice, so its line comes from a pitch track, not the piano note models. Steps 2, 5 and 7
+to 9 above stay the same; the others change:
+
+1. **Stems.** Split the record into BS-Roformer-SW's six stems (bass, drums, guitar, piano, vocals, other); a horn lands
+   in "other" (or "vocals"), with some of the guitar's or piano's bleed. Check by the stems' levels over time which one
+   holds it.
+2. **Pitch.** `line-pitch HORN.wav T0 T1 --low Ab2 --high C6` (the instrument's sounding range) and
+   `basic-pitch-notes HORN.wav` into each section's folder (both may cover the whole record).
+3. **The line.** `horn-line` writes `line.json`: slurred notes from the pitch's moves, tongued ones from attacks
+   basic-pitch hears too, scoops and vibrato smoothed out, octave errors and bleed checked against each semitone's level.
+4. **Grids out of time.** A rubato intro or a free ending gets `rubato-grid STEMS LAYOUT T_START T_END` (the chords
+   aligned to the guitar, piano and bass; `--pin` where a chord's attack is clear), with `"smooth": false`. Sections
+   either side share beats with `--pickup-from` and `--after-from`.
+5. **Build.** `"soloist": "horn"` on each section in `transcription.json`: the build quantizes `line.json` (repeats
+   within 0.12 beat are one note, not 0.3) and plays it with `perform-line`; no chord tones or left hand.
 
 ## Modules
 

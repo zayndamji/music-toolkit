@@ -9,6 +9,9 @@ Reads TUNEDIR/transcription.json:
     "sections": {
       "<name>": {
         "evidence": "analysis/<section>",                      in the tune folder: notes-pt.json, notes.json, rh-filled.json, beats.json...
+        "soloist": "horn",                                       a one-voice soloist (saxophone, trumpet): the line is the
+                                                                 evidence's line.json (`horn-line`), played by `perform-line`;
+                                                                 default "piano" (rh-filled.json, `perform`)
         "layout": "<layout chart in the tune folder>",          pickup bar and one chorus (core.chart.Layout)
         "corrections": "<file in the tune folder>",              bars written out by hand (created empty if missing)
         "choruses": 1,                                           choruses after the pickup bar
@@ -29,9 +32,9 @@ Reads TUNEDIR/transcription.json:
   }
 Each section's bars must be printed in one run (several items in a row are one run); from where they land the build knows which printed bars each
 section's performance covers. Then: `quantize-line` per section, the sheet stitched into head.txt, `text-to-musicxml`,
-`chord-tones` on chordal sections, `bass-line` where a section names "bass", `perform` per section (merged, the
+`chord-tones` on chordal sections, `bass-line` where a section names "bass", `perform` (`perform-line` for a horn) per section (merged, the
 reference section's calibration, the tune's balance.json "hands" if present; the record's bass and drums where the
-section asks for them: "bass", "drums"), the times sidecar analysis/performance-sources.json, and `left-hand-staff`.
+section asks for them: "bass", "drums"), the times sidecar analysis/performance-sources.json, and `left-hand-staff` when there is a left hand.
 
 performance.json: {source, level, dbPerVelocity, span, notes: [{bar, beat, length, midi, vel, hand}], hands?, bass?,
 drums?}, bars numbered as the lead sheet's measures (`perform` has the details).
@@ -63,6 +66,11 @@ def run(args):
         if cli.main([str(a) for a in argv]):
             raise InputError(f"{argv[0]} failed")
 
+    def horn(s):
+        if s.get("soloist", "piano") not in ("piano", "horn"):
+            raise InputError(f'"soloist" must be "piano" or "horn", not {s["soloist"]!r}')
+        return s.get("soloist") == "horn"
+
     def lines_of(name):
         s = sections[name]
         with open(here(s["layout"])) as f:
@@ -74,8 +82,8 @@ def run(args):
         with tempfile.TemporaryDirectory() as tmp:
             out = os.path.join(tmp, "s.txt")
             ev = here(s["evidence"])
-            tool("quantize-line", os.path.join(ev, "rh-filled.json"), here(s["layout"]), "-o", out, "--corrections", here(s["corrections"]),
-                 "--bars", nb, *(["--label", s["label"]] if "label" in s else []), "-e", ev)
+            tool("quantize-line", os.path.join(ev, "line.json" if horn(s) else "rh-filled.json"), here(s["layout"]), "-o", out, "--corrections", here(s["corrections"]),
+                 "--bars", nb, *(["--label", s["label"]] if "label" in s else []), *(["--twin", 0.12] if horn(s) else []), "-e", ev)
             with open(out) as f:
                 text = f.read()
             ls = [l for l in text.split("\n") if l and not l.startswith("#") and not l.startswith(("key:", "time:", "per-line:"))]
@@ -115,7 +123,7 @@ def run(args):
 
     for name, (first, a, b) in span.items():
         s = sections[name]
-        if s.get("chordal"):
+        if s.get("chordal") and not horn(s):
             tool("chord-tones", xml, first, b, here("chart.json"), "-e", here(s["evidence"]),
                  *(["--skip-first"] if a > 0 else []), *(["--confirm-up"] if s["chordal"] == "voicings" else []))
 
@@ -127,7 +135,7 @@ def run(args):
             print(f"--- {name}: printed bars {first + a} to {first + b}")
             if s.get("bass"):
                 tool("bass-line", here(s["layout"]), here(s["bass"]), "--bars", b, *(["--skip-first"] if a > 0 else []), "-e", here(s["evidence"]))
-            tool("perform", xml, first, here(s["layout"]), "-o", p, "--bars", b, *(["--skip-first"] if a > 0 else []),
+            tool("perform-line" if horn(s) else "perform", xml, first, here(s["layout"]), "-o", p, "--bars", b, *(["--skip-first"] if a > 0 else []),
                  *([] if s.get("smooth", True) else ["--no-smooth"]), *(["--drums"] if s.get("drums") else []), "-e", here(s["evidence"]))
             with open(p) as f:
                 parts[name] = json.load(f)
@@ -149,4 +157,5 @@ def run(args):
     with open(here("performance.json"), "w") as f:
         json.dump(merged, f, separators=(",", ":"))
     print(f"performance.json: {len(merged['notes'])} notes, span {merged['span']}")
-    tool("left-hand-staff", xml, here("performance.json"), here("chart.json"))
+    if any(n["hand"] == "lh" for n in merged["notes"]):         # a horn has no left hand: the lead sheet stays one staff
+        tool("left-hand-staff", xml, here("performance.json"), here("chart.json"))

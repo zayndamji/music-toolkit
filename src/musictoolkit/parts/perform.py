@@ -58,45 +58,40 @@ def add_arguments(p):
     add_evidence_argument(p)
 
 
-def run(args):
-    ev = Evidence(args.evidence)
-    XML, FIRST, OUT = args.musicxml, args.first, args.out
-    LAY = Layout(args.layout)                    # the section's layout chart: meter, form and chords
-    B = LAY.beats
-    SOLO_BARS = args.bars if args.bars is not None else LAY.form_len   # bars after the pickup bar
-    # the left hand's register: notes from LH_TOP up are right-hand notes the line left out, under LH_LOW are bleed
-    # (a piano's left hand comping; defaults G4 and E2)
-    LH_TOP, LH_LOW = args.lh_top, args.lh_low
-    STEP = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
-
-    # --- the beat grid, smoothed -------------------------------------------------------------------------
+def smoothed_grid(ev, smooth=True):
+    """The section's beats.json as (raw beats, smoothed beats, pickup count, beat_of, time_of). Smoothing fits a local
+    line through nine beats (tracked beats sit on 11.6 ms frames); smooth=False for a grid already smooth and fitted to
+    the playing (head-grid's): smoothing it again would blur its bar-by-bar corrections back out. Beat 0 is chorus 1's
+    downbeat."""
     g = ev.read("beats.json")
     RAW = np.array(g["pickup"] + g["beats"] + g["after"]); OFF = len(g["pickup"])
     idx = np.arange(len(RAW))
-    # --no-smooth for a grid already smooth and fitted to the playing (head-grid's): smoothing it again would blur its
-    # bar-by-bar corrections back out.
     GB = np.empty_like(RAW)
     for i in idx:
         lo, hi = max(0, i - 4), min(len(RAW), i + 5)
         a, b = np.polyfit(idx[lo:hi], RAW[lo:hi], 1)
         GB[i] = a * i + b
-    if not args.smooth: GB = RAW.copy()
+    if not smooth: GB = RAW.copy()
     if not np.all(np.diff(GB) > 0):
-        raise InputError(f"{ev.path('beats.json')}: the beats are not in order" + (" after smoothing (try --no-smooth)" if args.smooth else ""))
-    beat_of = lambda t: float(np.interp(t, GB, idx) - OFF)        # beat 0 = chorus 1's downbeat
+        raise InputError(f"{ev.path('beats.json')}: the beats are not in order" + (" after smoothing (try --no-smooth)" if smooth else ""))
+    beat_of = lambda t: float(np.interp(t, GB, idx) - OFF)
     time_of = lambda b: float(np.interp(b + OFF, idx, GB))
-    grid_jitter = 1000 * np.std(RAW - GB)
+    return RAW, GB, OFF, beat_of, time_of
 
-    # --- the lead sheet: notes by printed measure --------------------------------------------------------
+
+def read_notated(XML, FIRST, NBARS):
+    """The line's notes in printed measures FIRST to FIRST + NBARS of a lead sheet, its first voice only (up to a
+    <backup>), tied notes joined: [{bar, pos (beats in the bar), len, midi}]."""
+    STEP = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
     with open(XML) as f:
         xml = f.read()
     div = int(re.search(r"<divisions>(\d+)</divisions>", xml).group(1))
     measures = {int(n): body for n, body in re.findall(r'<measure number="(\d+)"[^>]*>(.*?)</measure>', xml, re.S)}
     notated = []                      # {bar, pos (beats in bar), len, midi}
     held = {}
-    for m in range(FIRST, FIRST + SOLO_BARS + 1):
+    for m in range(FIRST, FIRST + NBARS + 1):
         if m not in measures:
-            raise InputError(f"{XML} has no measure {m} (the section is measures {FIRST} to {FIRST + SOLO_BARS})")
+            raise InputError(f"{XML} has no measure {m} (the section is measures {FIRST} to {FIRST + NBARS})")
         pos = 0.0
         body = measures[m].split("<backup>")[0]         # the line's voice only: a second voice or staff follows <backup>
         for n in re.findall(r"<note\b[^>]*>(.*?)</note>", body, re.S):
@@ -115,6 +110,48 @@ def run(args):
             note = {"bar": m, "pos": start, "len": d, "midi": midi}
             notated.append(note)
             if "start" in ties: held[midi] = note
+    return notated
+
+
+def record_parts(ev, beat_of, SHIFT, span0, span1, place, drums=False):
+    """The record's bass and drums, when the evidence holds them (bass-line's bass-line.json; drum-hits' drum-hits.json
+    when `drums`, the tune's choice), both in the record's time: on the same smoothed grid and with the same shift as
+    the soloist, so the parts keep the record's timing against each other. {"bass": [...], "drums": [...]} as present."""
+    doc = {}
+    if ev.exists("bass-line.json"):
+        doc["bass"] = []
+        for x in ev.read("bass-line.json"):
+            b = beat_of(x["t"]) - SHIFT
+            if not span0 <= b < span1: continue
+            bar, beat = place(b)
+            doc["bass"].append({"bar": bar, "beat": round(beat, 3), "length": round(max(0.05, beat_of(x["e"]) - beat_of(x["t"])), 3), "midi": x["p"], "vel": x["vel"]})
+    if drums and ev.exists("drum-hits.json"):
+        doc["drums"] = []
+        for x in ev.read("drum-hits.json"):
+            b = beat_of(x["t"]) - SHIFT
+            if not span0 <= b < span1: continue
+            bar, beat = place(b)
+            doc["drums"].append({"bar": bar, "beat": round(beat, 3), "drum": x["drum"], "vel": x["vel"], **({"db": x["db"]} if x.get("db") else {})})
+    return doc
+
+
+def run(args):
+    ev = Evidence(args.evidence)
+    XML, FIRST, OUT = args.musicxml, args.first, args.out
+    LAY = Layout(args.layout)                    # the section's layout chart: meter, form and chords
+    B = LAY.beats
+    SOLO_BARS = args.bars if args.bars is not None else LAY.form_len   # bars after the pickup bar
+    # the left hand's register: notes from LH_TOP up are right-hand notes the line left out, under LH_LOW are bleed
+    # (a piano's left hand comping; defaults G4 and E2)
+    LH_TOP, LH_LOW = args.lh_top, args.lh_low
+
+    # --- the beat grid, smoothed -------------------------------------------------------------------------
+    RAW, GB, OFF, beat_of, time_of = smoothed_grid(ev, args.smooth)
+    idx = np.arange(len(RAW))
+    grid_jitter = 1000 * np.std(RAW - GB)
+
+    # --- the lead sheet: notes by printed measure --------------------------------------------------------
+    notated = read_notated(XML, FIRST, SOLO_BARS)
     # --skip-first: the pickup bar belongs to the section before (an out-head's bar 0 is the solo's last bar): leave it out.
     SKIP0 = args.skip_first
     if SKIP0: notated = [n for n in notated if n["bar"] != FIRST]
@@ -330,20 +367,7 @@ def run(args):
     # The record's bass and drums, when the evidence holds them (bass-line's bass-line.json; drum-hits'
     # drum-hits.json with --drums, the tune's choice), both in the record's time: on the same smoothed grid and with the same
     # shift as the piano, so the three keep the record's timing against each other.
-    if ev.exists("bass-line.json"):
-        doc["bass"] = []
-        for x in ev.read("bass-line.json"):
-            b = beat_of(x["t"]) - SHIFT
-            if not span0 <= b < span1: continue
-            bar, beat = place(b)
-            doc["bass"].append({"bar": bar, "beat": round(beat, 3), "length": round(max(0.05, beat_of(x["e"]) - beat_of(x["t"])), 3), "midi": x["p"], "vel": x["vel"]})
-    if args.drums and ev.exists("drum-hits.json"):
-        doc["drums"] = []
-        for x in ev.read("drum-hits.json"):
-            b = beat_of(x["t"]) - SHIFT
-            if not span0 <= b < span1: continue
-            bar, beat = place(b)
-            doc["drums"].append({"bar": bar, "beat": round(beat, 3), "drum": x["drum"], "vel": x["vel"], **({"db": x["db"]} if x.get("db") else {})})
+    doc.update(record_parts(ev, beat_of, SHIFT, span0, span1, place, args.drums))
     with open(OUT, "w") as f:
         json.dump(doc, f, separators=(",", ":"))
 
