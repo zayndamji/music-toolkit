@@ -35,3 +35,14 @@ def finite(obj):
 def read_notes(path):
     """A notes file, sorted by onset then pitch."""
     return sorted(read_json(path), key=lambda n: (n["t"], n["p"]))
+
+
+# The record's parts a performance can hold besides the soloist's notes, in score order: each one's staff on the lead
+# sheet (`part-staves`). "staves" lists (clef, lowest pitch on that staff) top to bottom; "octave": written that many
+# octaves above the sound; "unpitched": a drum kit. Adding a part is an entry here and the step that writes its notes.
+RECORD_PARTS = {
+    "piano": {"name": "Piano", "abbreviation": "Pno.", "staves": [("G2", 60), ("F4", 0)], "octave": 0},
+    "guitar": {"name": "Guitar", "abbreviation": "Gtr.", "staves": [("G2", 0)], "octave": 1},
+    "bass": {"name": "Bass", "abbreviation": "Bs.", "staves": [("F4", 0)], "octave": 1},
+    "drums": {"name": "Drums", "abbreviation": "Dr.", "staves": [("percussion", 0)], "octave": 0, "unpitched": True},
+}

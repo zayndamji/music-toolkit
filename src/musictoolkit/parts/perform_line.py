@@ -26,6 +26,7 @@ import numpy as np
 
 from ..core.chart import Layout
 from ..core.evidence import Evidence, add_evidence_argument
+from ..core.formats import RECORD_PARTS
 from ..errors import InputError
 from .perform import read_notated, record_parts, smoothed_grid
 
@@ -47,6 +48,7 @@ def add_arguments(p):
     p.add_argument("--skip-first", action="store_true", help="leave the pickup bar out: it belongs to the section before")
     p.add_argument("--no-smooth", dest="smooth", action="store_false", help="the grid is smooth already: don't smooth it")
     p.add_argument("--drums", action="store_true", help="add the record's drums from drum-hits.json")
+    p.add_argument("--comps", default="", help="the record's comping parts to add from comp-PART.json, comma-separated (piano,guitar)")
     add_evidence_argument(p)
 
 
@@ -100,7 +102,7 @@ def run(args):
     out.sort(key=lambda o: (o["bar"], o["beat"], o["midi"]))
     doc = {"source": "Machine transcription from the soloist's stem: pitches from its pitch track, timing, lengths and levels as played.",
            "level": VELOCITY_REF, "dbPerVelocity": DB_PER_VELOCITY, "span": [FIRST + (1 if SKIP0 else 0), FIRST + NB], "notes": out}
-    doc.update(record_parts(ev, beat_of, SHIFT, span0, span1, place, args.drums))
+    doc.update(record_parts(ev, beat_of, SHIFT, span0, span1, place, args.drums, [c for c in args.comps.split(",") if c]))
     with open(args.out, "w") as f:
         json.dump(doc, f, separators=(",", ":"))
 
@@ -113,4 +115,4 @@ def run(args):
         print(f"  as played against as written: median {1000 * np.median(np.abs(played - written)):.0f} ms apart; "
               f"velocity 5/50/95th pct {np.percentile(vels, [5, 50, 95]).round().astype(int).tolist()} "
               f"({DB_PER_VELOCITY * (np.percentile(vels, 95) - np.percentile(vels, 5)):.0f} dB); {len(line) - len(used)} line notes not written")
-    print(f"wrote {args.out}: {len(out)} notes" + "".join(f"; {k} {len(doc[k])}" for k in ("bass", "drums") if k in doc))
+    print(f"wrote {args.out}: {len(out)} notes" + "".join(f"; {k} {len(doc[k])}" for k in RECORD_PARTS if k in doc))

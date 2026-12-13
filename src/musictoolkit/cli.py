@@ -44,6 +44,7 @@ COMMAND_MODULES = (
     "musictoolkit.parts.balance",
     "musictoolkit.parts.bass_line",
     "musictoolkit.parts.bass_pitch",
+    "musictoolkit.parts.comp_part",
     "musictoolkit.parts.drum_hits",
     "musictoolkit.parts.perform",
     "musictoolkit.parts.perform_line",

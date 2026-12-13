@@ -38,6 +38,7 @@ import numpy as np
 
 from ..core.chart import Layout, root_of
 from ..core.evidence import Evidence, add_evidence_argument
+from ..core.formats import RECORD_PARTS
 from ..errors import InputError
 
 COMMAND = "perform"
@@ -53,6 +54,7 @@ def add_arguments(p):
     p.add_argument("--skip-first", action="store_true", help="leave the pickup bar out: it belongs to the section before")
     p.add_argument("--no-smooth", dest="smooth", action="store_false", help="the grid is smooth already (head-grid's): don't smooth it")
     p.add_argument("--drums", action="store_true", help="add the record's drums from drum-hits.json")
+    p.add_argument("--comps", default="", help="the record's comping parts to add from comp-PART.json, comma-separated (piano,guitar)")
     p.add_argument("--lh-top", type=int, default=67, help="left-hand notes from this MIDI pitch up are right-hand notes the line left out (default 67, G4)")
     p.add_argument("--lh-low", type=int, default=40, help="left-hand notes under this MIDI pitch are bass bleed (default 40, E2)")
     add_evidence_argument(p)
@@ -113,11 +115,20 @@ def read_notated(XML, FIRST, NBARS):
     return notated
 
 
-def record_parts(ev, beat_of, SHIFT, span0, span1, place, drums=False):
-    """The record's bass and drums, when the evidence holds them (bass-line's bass-line.json; drum-hits' drum-hits.json
-    when `drums`, the tune's choice), both in the record's time: on the same smoothed grid and with the same shift as
-    the soloist, so the parts keep the record's timing against each other. {"bass": [...], "drums": [...]} as present."""
+def record_parts(ev, beat_of, SHIFT, span0, span1, place, drums=False, comps=()):
+    """The record's bass, drums and comping, when the evidence holds them (bass-line's bass-line.json; drum-hits'
+    drum-hits.json when `drums`, the tune's choice; comp-part's comp-PART.json for each part in `comps`, piano or
+    guitar), all in the record's time: on the same smoothed grid and with the same shift as the soloist, so the parts keep
+    the record's timing against each other. {"bass": [...], "drums": [...], "piano": [...]...} as present."""
     doc = {}
+    for part in comps:
+        if not ev.exists(f"comp-{part}.json"): continue
+        doc[part] = []
+        for x in ev.read(f"comp-{part}.json"):
+            b = beat_of(x["t"]) - SHIFT
+            if not span0 <= b < span1: continue
+            bar, beat = place(b)
+            doc[part].append({"bar": bar, "beat": round(beat, 3), "length": round(max(0.05, beat_of(x["e"]) - beat_of(x["t"])), 3), "midi": x["p"], "vel": x["vel"]})
     if ev.exists("bass-line.json"):
         doc["bass"] = []
         for x in ev.read("bass-line.json"):
@@ -367,7 +378,7 @@ def run(args):
     # The record's bass and drums, when the evidence holds them (bass-line's bass-line.json; drum-hits'
     # drum-hits.json with --drums, the tune's choice), both in the record's time: on the same smoothed grid and with the same
     # shift as the piano, so the three keep the record's timing against each other.
-    doc.update(record_parts(ev, beat_of, SHIFT, span0, span1, place, args.drums))
+    doc.update(record_parts(ev, beat_of, SHIFT, span0, span1, place, args.drums, [c for c in args.comps.split(",") if c]))
     with open(OUT, "w") as f:
         json.dump(doc, f, separators=(",", ":"))
 
@@ -396,4 +407,4 @@ def run(args):
           f"median pitch {int(np.median([x['p'] for x in lh])) if lh else '-'}; dropped " +
           ", ".join(f"{v} {k}" for k, v in drop.items()))
     print("right-hand note ends: " + ", ".join(f"{k} {v}" for k, v in sorted(held_why.items(), key=lambda kv: str(kv[0]))))
-    print(f"wrote {OUT}: {len(out)} notes, level {level_ref}" + "".join(f"; {k} {len(doc[k])}" for k in ("bass", "drums") if k in doc))
+    print(f"wrote {OUT}: {len(out)} notes, level {level_ref}" + "".join(f"; {k} {len(doc[k])}" for k in RECORD_PARTS if k in doc))

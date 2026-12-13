@@ -20,7 +20,8 @@ Reads TUNEDIR/transcription.json:
                                                                  "voicings" for a solo line: octaves above only both models'
         "smooth": false,                                         the grid is smooth already (`head-grid`'s)
         "bass": "<file in the tune folder>",                     the record's bass: `bass-line` with these bar corrections
-        "drums": true                                            the record's drums (`drum-hits`' drum-hits.json)
+        "drums": true,                                           the record's drums (`drum-hits`' drum-hits.json)
+        "comps": ["piano", "guitar"]                             the record's comping (`comp-part`'s comp-PART.json)
       }, ...
     },
     "sheet": [                                       the printed bars in order, as head-text lines
@@ -47,6 +48,7 @@ import re
 import tempfile
 
 from .. import cli
+from ..core.formats import RECORD_PARTS
 from ..errors import InputError
 
 COMMAND = "build-transcription"
@@ -160,7 +162,8 @@ def run(args):
             if s.get("bass"):
                 tool("bass-line", here(s["layout"]), here(s["bass"]), "--bars", b, *(["--skip-first"] if a > 0 else []), "-e", here(s["evidence"]))
             tool("perform-line" if horn(s) else "perform", xml, first, here(s["layout"]), "-o", p, "--bars", b, *(["--skip-first"] if a > 0 else []),
-                 *([] if s.get("smooth", True) else ["--no-smooth"]), *(["--drums"] if s.get("drums") else []), "-e", here(s["evidence"]))
+                 *([] if s.get("smooth", True) else ["--no-smooth"]), *(["--drums"] if s.get("drums") else []),
+                 *(["--comps", ",".join(s["comps"])] if s.get("comps") else []), "-e", here(s["evidence"]))
             with open(p) as f:
                 parts[name] = json.load(f)
     ref = parts[cfg.get("reference", next(iter(parts)))]
@@ -170,7 +173,7 @@ def run(args):
     if os.path.exists(here("balance.json")):
         with open(here("balance.json")) as f:
             merged["hands"] = json.load(f)["hands"]
-    for part in ("bass", "drums"):                    # the record's parts, from every section that has them
+    for part in RECORD_PARTS:                         # the record's parts, from every section that has them
         merged.pop(part, None)
         if any(part in p for p in parts.values()):
             merged[part] = sorted((n for p in parts.values() for n in p.get(part, [])), key=lambda n: (n["bar"], n["beat"]))
@@ -183,6 +186,6 @@ def run(args):
     print(f"performance.json: {len(merged['notes'])} notes, span {merged['span']}")
     if any(n["hand"] == "lh" for n in merged["notes"]):         # a horn has no left hand: the lead sheet stays one staff
         tool("left-hand-staff", xml, here("performance.json"), here("chart.json"))
-    if merged.get("bass") or merged.get("drums"):              # the record's parts on staves of their own, stacked under it
+    if any(merged.get(p) for p in RECORD_PARTS):     # the record's parts on staves of their own, stacked under it
         tool("part-staves", xml, here("performance.json"), here("chart.json"))
     name_soloist(xml, here("chart.json"))

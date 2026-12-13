@@ -135,5 +135,24 @@ class RubatoTest(unittest.TestCase):
             self.assertNotEqual(code, 0)                               # no chord starts on bar 2's beat 2
 
 
+class CompPartTest(unittest.TestCase):
+    def test_bleed_dropped_confirmed_kept_agreed_added(self):
+        tone = lambda p, a, b, amp: (np.arange(int(4 * SR)) >= a * SR) * (np.arange(int(4 * SR)) < b * SR) * amp * np.sin(2 * np.pi * 440 * 2 ** ((p - 69) / 12) * np.arange(int(4 * SR)) / SR)
+        piano = tone(60, 0.5, 1.5, 0.3) + tone(67, 2.5, 3.5, 0.3)        # C4, then G4
+        guitar = tone(64, 1.0, 2.0, 0.3)                                  # E4, loud in the guitar stem
+        piano = piano + 0.02 * tone(64, 1.0, 2.0, 1.0)                    # the guitar's E4 bleeding into the piano stem, 24 dB down
+        with tempfile.TemporaryDirectory() as d:
+            write_wav(os.path.join(d, "rec_piano.wav"), piano.astype(np.float32)); write_wav(os.path.join(d, "rec_guitar.wav"), guitar.astype(np.float32))
+            ev = Evidence(d)
+            ev.write("notes-piano.json", [{"t": 0.5, "e": 1.5, "p": 60, "a": 0.6}, {"t": 1.0, "e": 2.0, "p": 64, "a": 0.3}])   # C4, and the bleed
+            ev.write("notes-piano-a.json", [{"t": 0.51, "e": 1.5, "p": 60, "a": 0.6}, {"t": 2.5, "e": 3.5, "p": 67, "a": 0.5}])
+            ev.write("notes-piano-b.json", [{"t": 0.5, "e": 1.5, "p": 60, "a": 0.6}, {"t": 2.52, "e": 3.5, "p": 67, "a": 0.5}])
+            ev.write("notes-guitar.json", [{"t": 1.0, "e": 2.0, "p": 64, "a": 0.7}])
+            code, out = quiet(["comp-part", "piano", d, "--rival", "guitar", "-e", d])
+            self.assertEqual(code, 0, out)
+            notes = ev.read("comp-piano.json")
+        self.assertEqual([(n["p"], round(n["t"], 1)) for n in notes], [(60, 0.5), (67, 2.5)])
+
+
 if __name__ == "__main__":
     unittest.main()
