@@ -251,6 +251,34 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(len(line), 1)
         self.assertAlmostEqual(line[0]["e"], T0 + 1.0, delta=0.03)
 
+    def test_bass_line_takes_a_second_models_onsets_and_pitch(self):
+        # the piano model hears an F2 30 ms early and an octave-low Bb0; a second model hears both on time and right; the
+        # stem's pitch track is silent over the second note (pYIN unvoiced)
+        self.s.ev.write("notes-bass.json", [{"t": T0 - 0.03, "e": T0 + 0.9, "p": 41, "a": 0.5}, {"t": T0 + 0.97, "e": T0 + 1.9, "p": 22 + 12, "a": 0.5}])
+        self.s.ev.write("notes-bass-second.json", [{"t": T0, "e": T0 + 0.9, "p": 41, "a": 0.8}, {"t": T0 + 1.0, "e": T0 + 1.9, "p": 46, "a": 0.8}])
+        t = np.arange(T0 - 1, T0 + 8, 0.02)
+        np.savez_compressed(self.s.ev.path("bass-f0.npz"), t=t, midi=np.full(len(t), 41.0), voiced=(t >= T0) & (t < T0 + 0.9),
+                            onsets=np.array([]), strength=np.array([]))
+        code, out = quiet(["bass-line", self.s.layout, os.path.join(self.s.dir, "bass-corr.json"), "-e", self.s.dir])
+        self.assertEqual(code, 0, out)
+        line = self.s.ev.read("bass-line.json")
+        self.assertEqual([n["p"] for n in line], [41, 46])
+        self.assertAlmostEqual(line[0]["t"], T0, delta=0.005)
+        self.assertAlmostEqual(line[1]["t"], T0 + 1.0, delta=0.005)
+
+    def test_midi_to_notes(self):
+        import pretty_midi
+        m = pretty_midi.PrettyMIDI(); inst = pretty_midi.Instrument(program=32)
+        inst.notes += [pretty_midi.Note(velocity=100, pitch=41, start=1.0, end=1.5), pretty_midi.Note(velocity=64, pitch=90, start=2.0, end=2.5)]
+        m.instruments.append(inst)
+        path = os.path.join(self.s.dir, "bass.mid"); m.write(path)
+        out = os.path.join(self.s.dir, "n.json")
+        code, text = quiet(["midi-to-notes", path, "-o", out, "--t0", "10", "--high", "G4"])
+        self.assertEqual(code, 0, text)
+        with open(out) as f:
+            notes = json.load(f)
+        self.assertEqual(notes, [{"t": 11.0, "e": 11.5, "p": 41, "a": 0.787}])
+
     def test_head_grid_refuses_empty_notes(self):
         d = self.s.dir
         for x in ("solo", "in", "out"):

@@ -7,7 +7,8 @@ and chords come from the section's layout chart (core.chart.Layout).
 --bars: bars after the pickup bar (as `perform`); --skip-first leaves the pickup bar out (it belongs to the section
 before); --report prints each bar: the line against the chart's roots.
 
-Evidence, by fixed name: notes-bass.json (`piano-notes` on the record's bass stem cut at the section's T0, times in
+Evidence, by fixed name: notes-bass-second.json if there (a second note model's notes on the bass stem, such as FiloBass
+through `midi-to-notes`: its onsets are taken first and its pitch where pYIN hears nothing), notes-bass.json (`piano-notes` on the record's bass stem cut at the section's T0, times in
 the record's time), beats.json (the section's grid) and bass-f0.npz (`bass-pitch`: the stem's pitch frame by frame and its
 onsets; without it the model's notes alone make the line). The line:
 - onsets from three sources, merged within 60 ms: the model's notes (E1 to G4), the stem's own onsets, and every place
@@ -74,6 +75,11 @@ def run(args):
     for n in raw:
         if cands and cands[-1][1] == "model" and n["t"] - cands[-1][0] < 0.06: cands[-1][2].append(n); continue
         cands.append([n["t"], "model", [n], n["a"]])
+    # a second note model on the stem (FiloBass, a jazz bass model), if the evidence holds one: its onsets sit on the stem's
+    # own (the piano model's run about 27 ms early on a bass), and its pitch, where pYIN hears nothing, has fewer octave
+    # errors than the piano model's
+    SECOND = sorted((n for n in ev.read("notes-bass-second.json") if LOW <= n["p"] <= HIGH), key=lambda n: n["t"]) if ev.exists("notes-bass-second.json") else []
+    for n in SECOND: cands.append([n["t"], "second", [], 0.0, n["p"]])
     if F0 is not None:
         for t, s in zip(F0["onsets"], F0["strength"]): cands.append([float(t), "stem", [], float(s)])
         # pitch moves: a new rounded pitch held 0.12 s (frames every ~11.6 ms)
@@ -85,18 +91,21 @@ def run(args):
             else: k += 1
     cands.sort(key=lambda c: c[0])
     onsets = []
-    for c in cands:                              # merge within 60 ms, the model's or the stem's time first
+    for c in cands:                              # merge within 60 ms: the second model's time first, then the model's or the stem's
         if onsets and c[0] - onsets[-1]["t"] < 0.06:
             o = onsets[-1]; o["src"].add(c[1]); o["model"] += c[2]; o["level"] = max(o["level"], c[3])
-            if c[1] == "model" or (c[1] == "stem" and "model" not in o["src"]): o["t"] = min(o["t"], c[0]) if c[1] != "move" else o["t"]
+            if c[1] == "second": o["t"] = c[0]; o["second"] = c[4]
+            elif "second" not in o["src"] and (c[1] == "model" or (c[1] == "stem" and "model" not in o["src"])): o["t"] = min(o["t"], c[0]) if c[1] != "move" else o["t"]
             continue
-        onsets.append({"t": c[0], "src": {c[1]}, "model": list(c[2]), "level": c[3]})
+        onsets.append({"t": c[0], "src": {c[1]}, "model": list(c[2]), "level": c[3], **({"second": c[4]} if c[1] == "second" else {})})
     line = []
     for o in onsets:
         ps = sorted({n["p"] for n in o["model"]}); f0 = stem_pitch(o["t"])
         if f0 is not None and LOW <= f0 <= HIGH:
             near = [p for p in ps if abs(p - f0) == 1]
             p = f0 if not near or f0 in ps else near[0]
+        elif "second" in o:                      # pYIN hears nothing: the second model's pitch
+            p = o["second"]
         else:
             inside = [p for p in ps if LOW <= p <= HIGH]
             if not inside: continue

@@ -71,7 +71,8 @@ musictoolkit text-to-musicxml head.txt      # a typed melody to MusicXML
 | `attacks` | Attacks in the piano stem and the pitches struck at each |
 | `right-hand`, `merge-lines`, `rescue` | The right-hand line: one best path through each model's notes, the two joined, gaps filled at uncovered attacks |
 | `line-pitch`, `horn-line` | A one-voice soloist's line (saxophone, trumpet): pYIN on its stem, checked against basic-pitch and the stem's levels for octave errors and other instruments' bleed |
-| `bass-pitch`, `bass-line` | The record's bass as one line, from the model's notes and the stem's pYIN pitch |
+| `bass-pitch`, `bass-line` | The record's bass as one line, from the model's notes, a second model's (FiloBass) if given, and the stem's pYIN pitch |
+| `midi-to-notes` | Any note model's MIDI (FiloBass, Transkun, a guitar model) as a notes file, to join a section's evidence |
 | `drum-hits` | The record's drums as kit hits (brushTap, brush, pedal, kick, ride, crash) |
 | `perform` | A section's performance: every notated note as played (timing, velocity, length), the left hand, bass and drums |
 | `perform-line` | The same for a one-voice soloist: every notated note at its played time, length and level, with the bass and drums |

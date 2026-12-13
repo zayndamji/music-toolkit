@@ -38,6 +38,7 @@ COMMAND_MODULES = (
     "musictoolkit.notes.horn_line",
     "musictoolkit.notes.line_pitch",
     "musictoolkit.notes.merge",
+    "musictoolkit.notes.midi_notes",
     "musictoolkit.notes.piano_model",
     "musictoolkit.notes.rescue",
     "musictoolkit.parts.balance",
