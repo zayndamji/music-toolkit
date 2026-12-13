@@ -16,6 +16,7 @@ import json
 import re
 
 from ..core.chart import Sheet, spell as spell_note
+from .staff import TYPES, bar_events, bar_groups
 from ..errors import InputError
 
 COMMAND = "left-hand-staff"
@@ -42,25 +43,6 @@ def run(args):
     chord_at = SHEET.chord_at                       # printed bar (from 1), beat -> chord symbol
     spell = lambda p, chord: spell_note(p, chord, SHEET)
 
-    def slot(beat, beats):
-        """The eighth (0 to 2 x beats - 1) a played onset reads as, in a bar of so many beats."""
-        if beat < 0: return 0
-        b = int(beat); f = beat - b
-        e = 2 * b if f < 0.3 else 2 * b + 1 if f < 0.83 else 2 * b + 2
-        return min(e, 2 * beats - 1)
-
-    TYPES = {1: ("eighth", False), 2: ("quarter", False), 3: ("quarter", True), 4: ("half", False), 6: ("half", True)}
-    def pieces(start, length):
-        """Lengths in eighths as written note values: a dotted value only from a beat, the rest split at beats."""
-        out, t = [], start
-        while length > 0:
-            for v in (6, 4, 3, 2, 1):
-                if v > length: continue
-                if v in (3, 6) and t % 2: continue          # dotted values start on a beat
-                if v >= 2 and t % 2 and v != 1: continue      # off the beat: an eighth first
-                out.append(v); t += v; length -= v; break
-        return out
-
     def note_xml(p, chord, eighths, first_in_chord, tie_start, tie_stop):
         typ, dot = TYPES[eighths]
         tie = ('<tie type="stop"/>' if tie_stop else "") + ('<tie type="start"/>' if tie_start else "")
@@ -82,25 +64,15 @@ def run(args):
         BEATS = SHEET.bar_beats(bar)                # a bar in its own meter ("2/4") has its own length
         if not notes:
             return f'<note><rest measure="yes"/><duration>{BEATS * DIV}</duration><voice>5</voice><staff>2</staff></note>'
-        groups = {}
-        for n in notes:
-            s = slot(n["beat"], BEATS); end = min(2 * BEATS, max(s + 1, round(2 * (n["beat"] + n["length"]))))
-            g = groups.setdefault(s, {"pitches": set(), "end": s + 1})
-            g["pitches"].add(n["midi"]); g["end"] = max(g["end"], end)
-        starts = sorted(groups)
-        out, t = [], 0
-        for k, s in enumerate(starts):
-            if s > t: out += [note_xml(None, "", v, True, False, False) for v in pieces(t, s - t)]
-            nxt = starts[k + 1] if k + 1 < len(starts) else 2 * BEATS
-            end = min(groups[s]["end"], nxt)
-            ps = sorted(groups[s]["pitches"]); chord = chord_at(bar, s / 2)
-            vals = pieces(s, end - s)
+        out = []
+        for s, vals, ps in bar_events(bar_groups(notes, BEATS), BEATS):
+            if ps is None:
+                out += [note_xml(None, "", v, True, False, False) for v in vals]; continue
+            chord = chord_at(bar, s / 2)
             for j, v in enumerate(vals):
                 for i, p in enumerate(ps):
                     out.append(note_xml(p, chord, v, i == 0, j < len(vals) - 1, j > 0))
             stats["chords"] += 1; stats["notes"] += len(ps)
-            t = end
-        if t < 2 * BEATS: out += [note_xml(None, "", v, True, False, False) for v in pieces(t, 2 * BEATS - t)]
         stats["bars"] += 1
         return "".join(out)
 

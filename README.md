@@ -56,6 +56,7 @@ musictoolkit text-to-musicxml head.txt      # a typed melody to MusicXML
 | `quantize-line` | A transcribed line onto its beat grid, in that text format, spelled by chord and key, with bars written by hand |
 | `chord-tones` | A pianist's right-hand octaves and voicings under the line, added to the lead sheet |
 | `left-hand-staff` | A pianist's left hand from a performance, on a bass staff under the lead sheet |
+| `part-staves` | The record's bass and drums from a performance, as parts of their own under the lead sheet |
 
 ### Transcription
 
@@ -108,7 +109,7 @@ beat = grid.BeatGrid.read("beats.json").beat_of(12.5)
 5. **Beat grid.** `beats STEMS LAYOUT T_START T_END --bpm N`, then `downbeat STEMS LAYOUT --record RECORD`, and `beats` again with the winning `--shift`. STEMS holds `drums.wav` and `bass.wav`, or is step 1's folder as it is (one record's `*_drums.wav` and `*_bass.wav`; `analyze-stems` reads `*_piano.wav` the same way). Heads: `head-beats`, or `head-grid` where the band's pulse drifts; `ending-grid` for a ritardando; `regrid` after a grid changes.
 6. **The line.** `right-hand notes.json -o rh.json`, `right-hand notes-pt.json -o rh-pt.json`, `merge-lines --t0 T0`, `attacks --t0 T0`, `rescue`. `--rh-low`, `--rh-high` and `--line-low` set the soloist's register.
 7. **Bass and drums.** `bass-pitch BASS.wav T0 T1` and `drum-hits DRUMS.wav BASS.wav T0 T1` per section.
-8. **Build.** A `transcription.json` in the tune folder names the sections, their evidence, layouts and corrections files, and the order of the printed bars (`build-transcription --help` has the format). `musictoolkit build-transcription TUNEDIR` writes head.txt, head.musicxml and performance.json.
+8. **Build.** A `transcription.json` in the tune folder names the sections, their evidence, layouts and corrections files, and the order of the printed bars (`build-transcription --help` has the format). `musictoolkit build-transcription TUNEDIR` writes head.txt, head.musicxml and performance.json; the lead sheet carries a pianist's left hand and the record's bass and drums on staves of their own.
 9. **Review.** `review TUNEDIR SECTION FROM TO` bar by bar, with `show-evidence` and `line-report` in the section's folder. Write whole bars into its corrections file (`add-corrections` takes compact lines) and build again. Both models over one; a note only the piano model hears an octave over one both hear is its doubling; then the line's continuity; then the written melody.
 10. **Balance.** Render the performance with both hands and nothing else, as played, then `balance TUNEDIR TAKE --write`, build again, render again and run it without `--write`: dynamics near x1.00, the left hand near 0 dB against the right.
 

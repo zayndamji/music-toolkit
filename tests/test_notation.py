@@ -134,5 +134,46 @@ class MelodyTextTest(unittest.TestCase):
             self.assertIn("bar 1 voice 1 adds up to 1.0 beats, not 4", err.getvalue())
 
 
+class PartStavesTest(unittest.TestCase):
+    def test_record_parts_stack_under_the_lead_sheet(self):
+        import json
+        chart = {"key": "F", "beatsPerBar": 4, "form": [{"label": "A", "bars": ["F7", "Bb7", "2/4 C7", "F"]}]}
+        perf = {"notes": [], "bass": [{"bar": 1, "beat": -0.05, "length": 1, "midi": 41, "vel": 90},
+                                      {"bar": 1, "beat": 1.0, "length": 1, "midi": 45, "vel": 90},
+                                      {"bar": 1, "beat": 1.02, "length": 0.1, "midi": 44, "vel": 60},   # an ornament on the same eighth
+                                      {"bar": 2, "beat": 0, "length": 2, "midi": 46, "vel": 90}],
+                "drums": [{"bar": 1, "beat": 0, "drum": "kick", "vel": 80}, {"bar": 1, "beat": 0, "drum": "ride", "vel": 80},
+                          {"bar": 1, "beat": 1, "drum": "brushTap", "vel": 60}]}
+        with tempfile.TemporaryDirectory() as d:
+            src = os.path.join(d, "head.txt")
+            with open(src, "w") as f:
+                f.write(MELODY)
+            for name, obj in (("chart.json", chart), ("perf.json", perf)):
+                with open(os.path.join(d, name), "w") as f:
+                    json.dump(obj, f)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(cli.main(["text-to-musicxml", src]), 0)
+                xml_path = os.path.join(d, "head.musicxml")
+                self.assertEqual(cli.main(["part-staves", xml_path, os.path.join(d, "perf.json"), os.path.join(d, "chart.json")]), 0)
+            with open(xml_path) as f:
+                xml = f.read()
+            with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(cli.main(["part-staves", xml_path, os.path.join(d, "perf.json"), os.path.join(d, "chart.json")]), 1)
+        parts = dict(re.findall(r'<part id="([^"]+)">(.*?)</part>', xml, re.S))
+        self.assertEqual(sorted(parts), ["P-bass", "P-drums", "P1"])
+        for pid in ("P-bass", "P-drums"):
+            self.assertEqual(len(measures(parts[pid])), len(measures(parts["P1"])))   # bar for bar, the 2/4 bar too
+        self.assertIn("<beats>2</beats>", parts["P-bass"])
+        bass1 = measures(parts["P-bass"])[0]
+        self.assertIn("<octave-change>-1</octave-change>", bass1)
+        # written an octave up: F2 reads F3, the ornament under the A2 is left out (one voice)
+        self.assertEqual(re.findall(r"<step>([A-G])</step>(?:<alter>-?1</alter>)?<octave>(\d)", bass1)[:2], [("F", "3"), ("A", "3")])
+        self.assertNotIn("<chord/>", bass1)
+        drums1 = measures(parts["P-drums"])[0]
+        self.assertIn("<notehead>x</notehead>", drums1)          # the ride
+        self.assertEqual(drums1.count("<unpitched>"), 3)
+        self.assertIn('<rest measure="yes"/>', measures(parts["P-drums"])[1])
+
+
 if __name__ == "__main__":
     unittest.main()

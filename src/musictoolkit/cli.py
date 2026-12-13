@@ -30,6 +30,7 @@ COMMAND_MODULES = (
     "musictoolkit.notation.chord_tones",
     "musictoolkit.notation.left_hand",
     "musictoolkit.notation.melody_text",
+    "musictoolkit.notation.part_staves",
     "musictoolkit.notation.quantize",
     "musictoolkit.notes.attacks",
     "musictoolkit.notes.bp_model",

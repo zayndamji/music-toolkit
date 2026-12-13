@@ -34,7 +34,8 @@ Each section's bars must be printed in one run (several items in a row are one r
 section's performance covers. Then: `quantize-line` per section, the sheet stitched into head.txt, `text-to-musicxml`,
 `chord-tones` on chordal sections, `bass-line` where a section names "bass", `perform` (`perform-line` for a horn) per section (merged, the
 reference section's calibration, the tune's balance.json "hands" if present; the record's bass and drums where the
-section asks for them: "bass", "drums"), the times sidecar analysis/performance-sources.json, and `left-hand-staff` when there is a left hand.
+section asks for them: "bass", "drums"), the times sidecar analysis/performance-sources.json, `left-hand-staff` when there is a left hand, and `part-staves`
+for the record's bass and drums.
 
 performance.json: {source, level, dbPerVelocity, span, notes: [{bar, beat, length, midi, vel, hand}], hands?, bass?,
 drums?}, bars numbered as the lead sheet's measures (`perform` has the details).
@@ -159,3 +160,5 @@ def run(args):
     print(f"performance.json: {len(merged['notes'])} notes, span {merged['span']}")
     if any(n["hand"] == "lh" for n in merged["notes"]):         # a horn has no left hand: the lead sheet stays one staff
         tool("left-hand-staff", xml, here("performance.json"), here("chart.json"))
+    if merged.get("bass") or merged.get("drums"):              # the record's parts on staves of their own, stacked under it
+        tool("part-staves", xml, here("performance.json"), here("chart.json"))
