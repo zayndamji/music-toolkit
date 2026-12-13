@@ -223,6 +223,19 @@ class ChartTest(unittest.TestCase):
         self.assertEqual(s.start(9), 30)
         self.assertEqual(s.chord_at(5, 3), "F7")
 
+    def test_sheet_of_an_arrangement(self):
+        # the chart shape the site reads: intro, solos, out-head and ending under "arrangement", printed in that order
+        c = {"key": "F", "beatsPerBar": 4, "form": [{"label": "A", "bars": ["F7", "Bb7"]}],
+             "arrangement": {"intro": {"label": "Intro", "bars": ["C7"]}, "afterHead": [{"label": "Pickup", "bars": ["Gm7 C7"]}],
+                             "solos": [{"label": "A", "bars": ["F7", "2/4 Bb7"]}], "outHead": [{"label": "A", "bars": ["F7", "D7"]}],
+                             "ending": [{"label": "End", "bars": ["F6"]}]}}
+        s = chart.Sheet(c)
+        self.assertEqual(s.bars, ["C7", "F7", "Bb7", "Gm7 C7", "F7", "2/4 Bb7", "F7", "D7", "F6"])
+        self.assertEqual(s.start(9), 30)
+        # solos named by form index with no out-head reuse the head's bars: nothing new printed
+        c2 = {**c, "arrangement": {"solos": [0]}}
+        self.assertEqual(chart.Sheet(c2).bars, ["F7", "Bb7"])
+
 
 class FormatsTest(unittest.TestCase):
     def test_finite(self):

@@ -179,6 +179,24 @@ def spell(midi, chord, layout):
     return st, al, (midi - NAT[st] - al) // 12 - 1
 
 
+def printed_sections(c):
+    """A chart's sections in the order the lead sheet prints them, as the site lays them out (`normalizeChart`): the
+    intro, the form, then from `arrangement` the bars after the head, the solo sections (its own, or copies of the form
+    when there is an out-head; form indexes without one print nothing new), the out-head; then the ending. A chart in the
+    older shape keeps `intro`, `form` and `ending` at the top."""
+    a = c.get("arrangement") or {}
+    intro = a.get("intro") or c.get("intro")
+    out = ([intro] if intro else []) + list(c["form"]) + list(a.get("afterHead", []))
+    solos = a.get("solos")
+    out_head = a.get("outHead") or []
+    if solos is None and out_head: solos = list(range(len(c["form"])))
+    for item in solos or []:
+        if not isinstance(item, int): out.append(item)
+        elif out_head: out.append(c["form"][item])
+    out += list(out_head)
+    return out + list(a.get("ending") or c.get("ending") or [])
+
+
 class Sheet:
     """The tune's chart.json as printed bars, in playing order (intro, form sections, ending; a section with
     `sheetBar` reuses earlier bars and prints none of its own), with its meter and key: chords for any printed bar."""
@@ -191,7 +209,7 @@ class Sheet:
         self.key = MINOR[key[:-1]] if key.endswith("m") else key
         self.fifths = FIFTHS[self.key]
         self.bars = []
-        for s in ([c["intro"]] if c.get("intro") else []) + c["form"] + c.get("ending", []):
+        for s in printed_sections(c):
             if s.get("sheetBar"): continue
             self.bars += _repeats(s["bars"], self.bars[-1] if self.bars else None)
 
