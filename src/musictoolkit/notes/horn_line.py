@@ -14,11 +14,15 @@ way). So:
   probability over 0.05 within 15 dB of them (pYIN is less sure of a quick run's notes);
 - a note starts where sound starts after a gap (a breath, a rest), where the pitch moves to another semitone and
   stays there for --hold seconds (a slur: the median pitch over the hold is 0.6 semitone or more from the note's),
-  and where the stem has an attack while the pitch holds (a tongued repeat: the level rises 4 dB from a dip in the
-  60 ms before and basic-pitch starts a note there, or it rises 9 dB; vibrato moves a held note's level a few dB);
+  and where the stem has an attack while the pitch holds (a tongued repeat or a semitone slur the move rule misses
+  under vibrato: the level rises 4 dB from a dip in the 60 ms before and basic-pitch starts a note there, or it rises
+  9 dB; and with basic-pitch's notes, it must start a note there of the pitch before or after: vibrato on a held note
+  dips the level as far as a tongue);
 - each note's pitch is the median over its middle (from 30% in, or 40 ms, to the last 15%), which steps over a
   scoop and averages out vibrato; a note under 80 ms a semitone or two under the next, run straight into it and
   under half its length, is that note's scoop: one note, from the scoop's start;
+- the same pitch back within SAME_GAP (70 ms), or a same-pitch note under TAIL (0.25 s) within TAIL_GAP (0.12 s) of the
+  last, with no basic-pitch onset of that pitch, is the last note after a dip (one note);
 - a note shorter than 50 ms with no attack of its own goes (a slide's passing pitch), and the same pitch twice with
   no attack between is one note, as is a fragment under 0.1 s run straight into its own pitch (a split scoop);
 - each note sounds from its first frame to its last (its level falls 20 dB under its peak, the sound stops, or the
@@ -28,7 +32,8 @@ way). So:
 Then the checks a stem with another instrument's bleed in it needs (a guitar's chords under a saxophone):
 - the octave: pYIN sometimes reads a note an octave low (or high). The note takes the octave above or below where
   the stem sounds that pitch at least OCTAVE_DB louder (each semitone's level, line-f0.npz's semi) and it carries on
-  from the notes around it better, or where basic-pitch hears it there and it carries on better;
+  from the notes around it better, or where basic-pitch hears it there and it carries on better (checked again on the
+  final line, once the bleed is out);
 - a held note: a pitch with no attack of its own, more than a fifth from the note before, while that note's pitch
   stays as loud as it was (within HELD_DB), is bleed under the held note, which carries on through it;
 - a low note UNDER (9) semitones or more under both neighbours: bleed under the horn (a guitar's bass note louder for
@@ -62,6 +67,10 @@ FLOOR_DB = 35.0          # sounding frames are within this of the take's loud no
 MOVE = 0.6               # semitones from the note's pitch that count as a move
 ATTACK_RISE = 4.0        # dB the level rises from a dip in the 60 ms before, for a stem onset basic-pitch hears too to start a note
 TONGUE_RISE = 9.0        # ... for one basic-pitch doesn't
+ONSET_TOL = 0.06         # seconds: basic-pitch's onset this near confirms a repeat of the pitch sounding
+TAIL, TAIL_GAP = 0.25, 0.12   # a same-pitch note this short this soon after the last, unconfirmed: its tail
+REJOIN_GAP = 0.1         # seconds: the same pitch either side of a gap the bleed checks left, no new onset: one note
+SAME_GAP = 0.07          # seconds: the same pitch again this soon, with no attack (a slide's passing pitch dropped between), is one note
 MIN_NOTE = 0.05          # seconds: shorter notes without an attack are a slide's passing pitch
 END_DB = 20.0            # a note's sound ends this far under its peak
 OCTAVE_DB = 3.0          # the other octave must sound this much louder in the stem to replace pYIN's
@@ -119,6 +128,9 @@ def run(args):
         heard = len(bp_on) and np.min(np.abs(bp_on - t_on)) < 0.06
         if peak - dip >= TONGUE_RISE or (peak - dip >= ATTACK_RISE and (heard or BP is None)): attack_frames.add(k)
     near_attack = lambda k, d=3: any(j in attack_frames for j in range(k - d, k + d + 1))
+    def onset_of_pitch(t, p):
+        """basic-pitch starts a note of pitch p within ONSET_TOL of t (always true without basic-pitch's notes)."""
+        return BP is None or any(x["p"] == p and abs(x["t"] - t) < ONSET_TOL for x in BP)
 
     # --- segments: runs of sounding frames, split at slurred moves and tongued attacks -------------------------------
     hold = max(2, int(round(args.hold / DT)))
@@ -132,7 +144,10 @@ def run(args):
             ahead = Ms[k:k + hold]; ok = sound[k:k + hold]
             if len(ahead) == hold and ok.all() and abs(np.median(ahead) - cur) >= MOVE and abs(Ms[k] - cur) >= MOVE:
                 segs.append([seg_start, k - 1, attack]); seg_start = k; attack = near_attack(k); cur = float(np.median(ahead)); k += 1; continue
-            if k in attack_frames and k - seg_start > hold:
+            # a repeat of the pitch sounding needs basic-pitch to start a note of that pitch there too: a held note's
+            # vibrato can dip the level as far as a tongue does
+            after = int(round(float(np.median(Ms[k:k + hold])))) if len(Ms[k:k + hold]) else int(round(cur))
+            if k in attack_frames and k - seg_start > hold and (onset_of_pitch(float(T[k]), int(round(cur))) or onset_of_pitch(float(T[k]), after)):
                 segs.append([seg_start, k - 1, attack]); seg_start = k; attack = True; cur = float(np.median(Ms[k:k + hold][sound[k:k + hold]])) if sound[k:k + hold].any() else cur; k += 1; continue
             # follow the pitch slowly inside a note (a long scoop or a drifting note)
             cur = 0.9 * cur + 0.1 * Ms[k] if abs(Ms[k] - cur) < MOVE else cur
@@ -161,7 +176,12 @@ def run(args):
     notes = [n for n in notes if n["dur"] >= MIN_NOTE or n["attack"]]
     out = []
     for n in notes:
-        if out and out[-1]["p"] == n["p"] and (not n["attack"] or out[-1]["dur"] < 0.1) and n["k0"] - out[-1]["k1"] <= 3:
+        gap = T[n["k0"]] - T[out[-1]["k1"]] if out else 9.0
+        tail = (out and out[-1]["p"] == n["p"] and (gap <= SAME_GAP or (n["dur"] < TAIL and gap < TAIL_GAP))
+                and not onset_of_pitch(n["t"], n["p"]))
+        if tail:                                 # a short dip and the same pitch back: the note's tail, not a new note
+            out[-1]["k1"] = n["k1"]; out[-1]["e"] = n["e"]; out[-1]["dur"] += n["dur"]; continue
+        if out and out[-1]["p"] == n["p"] and (not n["attack"] or out[-1]["dur"] < 0.1) and T[n["k0"]] - T[out[-1]["k1"]] <= SAME_GAP:
             out[-1]["k1"] = n["k1"]; out[-1]["e"] = n["e"]; out[-1]["dur"] += n["dur"]; continue
         out.append(n)
     notes = out
@@ -258,14 +278,23 @@ def run(args):
                 counts["under"] += 1; continue
         out.append(n)
     notes = out
-    # a corrected note (bleed taken out of it) touching one of its own pitch is that note
+    # a corrected note (bleed taken out of it) touching one of its own pitch is that note, as is the same pitch back after
+    # a gap the bleed checks left (a piece of another instrument under a held note taken out), with no new onset
     out = []
     for n in notes:
         prev = out[-1] if out else None
-        if prev is not None and prev["p"] == n["p"] and (prev.get("under_fixed") or n.get("under_fixed")) and n["t"] - prev["e"] < 0.06:
+        if prev is not None and prev["p"] == n["p"] and (
+                ((prev.get("under_fixed") or n.get("under_fixed")) and n["t"] - prev["e"] < 0.06)
+                or (n["t"] - prev["e"] < REJOIN_GAP and not onset_of_pitch(n["t"], n["p"]))):
             prev["e"] = max(prev["e"], n["e"]); prev["k1"] = max(prev["k1"], n["k1"]); prev["dur"] = prev["e"] - prev["t"]; continue
         out.append(n)
     notes = out
+    # the octave again on the final line: a check made before bleed came out judged the notes around against it
+    for i, n in enumerate(notes):
+        bp, alt = heard(n)
+        ctx = [m["p"] for m in notes[max(0, i - 3):i] + notes[i + 1:i + 4]]
+        if bp == "octave" and ctx and lo <= alt <= hi and abs(alt - np.median(ctx)) < abs(n["p"] - np.median(ctx)):
+            n["p"] = alt; n["octave_fixed"] = True; counts["octave"] += 1
     for n in notes: n["bp"] = heard(n)[0]
 
     if not notes:
