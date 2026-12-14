@@ -153,6 +153,22 @@ class CompPartTest(unittest.TestCase):
             notes = ev.read("comp-piano.json")
         self.assertEqual([(n["p"], round(n["t"], 1)) for n in notes], [(60, 0.5), (67, 2.5)])
 
+    def test_soloist_bleed_and_overtones_dropped(self):
+        tone = lambda p, a, b, amp: (np.arange(int(4 * SR)) >= a * SR) * (np.arange(int(4 * SR)) < b * SR) * amp * np.sin(2 * np.pi * 440 * 2 ** ((p - 69) / 12) * np.arange(int(4 * SR)) / SR)
+        # C3 and E3 struck together at 0.5 s, a faint-ish C4 over them (an overtone, 12 dB under the C3); a quiet Bb4 the
+        # tenor holds at 2 s (its bleed, 16 dB under); a loud G3 at 3 s
+        guitar = tone(48, 0.5, 1.5, 0.3) + tone(52, 0.5, 1.5, 0.3) + tone(60, 0.5, 1.5, 0.075) + tone(70, 2.0, 2.8, 0.05) + tone(55, 3.0, 3.8, 0.3)
+        with tempfile.TemporaryDirectory() as d:
+            write_wav(os.path.join(d, "rec_guitar.wav"), guitar.astype(np.float32))
+            ev = Evidence(d)
+            ev.write("notes-guitar.json", [{"t": 0.5, "e": 1.5, "p": 48, "a": 0.6}, {"t": 0.5, "e": 1.5, "p": 52, "a": 0.6},
+                                           {"t": 0.5, "e": 1.5, "p": 60, "a": 0.3}, {"t": 2.0, "e": 2.8, "p": 70, "a": 0.2},
+                                           {"t": 3.0, "e": 3.8, "p": 55, "a": 0.6}])
+            ev.write("line.json", [{"t": 1.9, "e": 2.9, "p": 70, "a": 0.5}])
+            code, out = quiet(["comp-part", "guitar", d, "-e", d])
+            self.assertEqual(code, 0, out)
+            self.assertEqual([n["p"] for n in ev.read("comp-guitar.json")], [48, 52, 55])
+
 
 if __name__ == "__main__":
     unittest.main()

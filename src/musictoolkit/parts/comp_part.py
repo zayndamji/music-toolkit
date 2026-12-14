@@ -12,7 +12,11 @@ A note of the primary model is kept unless it is bleed: the rival stem is BLEED_
 pitch over its first 30 to 150 ms, and the rival's model has the same note (within ONSET). A kept note no other model
 hears stays only if this stem sounds it within SOFT_DB of the part's typical note (its 75th percentile level): a model
 alone on a soft note is often hearing an overtone or bleed. A note two confirming models agree on (same pitch, onsets
-within ONSET) that the primary missed is added, unless it is bleed. Notes keep the primary model's velocity (a
+within ONSET) that the primary missed is added, unless it is bleed. Also dropped: a note QUIET_DB under the part's
+typical at a pitch the section's soloist sounds then, or its bass an octave either way (line.json, rh-filled.json,
+bass-line.json in the evidence: their bleed into this stem), any note FAINT_DB under the typical (leakage both models
+may hear), and an overtone (an octave, twelfth or two octaves over a note struck with it,
+OVERTONE_DB quieter than that note). Notes keep the primary model's velocity (a
 confirming model's for an added note) and ends.
 
 Writes comp-PART.json: [{"t", "e", "p", "vel"}] in the record's time; `perform` places it on the section's grid like the
@@ -32,6 +36,9 @@ COMMAND = "comp-part"
 HELP = "The record's piano or guitar as notes, from several models on its stem with the other stem's bleed taken out"
 
 BLEED_DB = 6.0     # the rival stem this much louder at a note's pitch, with the rival's model hearing it: bleed
+QUIET_DB = 12.0    # a note this far under the part's typical, at a pitch the soloist or the bass sounds then: their bleed
+OVERTONE_DB = 6.0  # a note an octave, twelfth or two octaves over a note struck with it, this much quieter: its overtone
+FAINT_DB = 24.0    # a note this far under the part's typical is leakage, not a note played (both models may hear it)
 SOFT_DB = 15.0     # an unconfirmed note this far under the part's typical note level goes
 ONSET = 0.06       # seconds: two models' notes of one pitch within this are the same note
 
@@ -77,9 +84,22 @@ def run(args):
         return riv is not None and level(riv, n) - level(own, n) >= BLEED_DB and (not rival or heard(rival, n))
 
     typical = float(np.percentile([level(own, n) for n in primary], 75)) if primary else 0.0
-    kept, counts = [], {"bleed": 0, "soft": 0, "confirmed": 0, "alone": 0, "added": 0}
+    # the parts already transcribed in this section (the soloist's line, the record's bass): their bleed into this stem
+    soloist = [n for name in ("line.json", "rh-filled.json") if ev.exists(name) for n in ev.read(name)]
+    bass = ev.read("bass-line.json") if ev.exists("bass-line.json") else []
+    def sounding(xs, n, pitches):
+        return any(x["p"] in pitches and x["t"] < n["t"] + ONSET and x["e"] > n["t"] + 0.03 for x in xs)
+    def theirs(n):
+        """A quiet note at a pitch the soloist sounds then, or the bass in any octave near (a bass's leakage)."""
+        return level(own, n) < typical - QUIET_DB and (sounding(soloist, n, {n["p"]}) or sounding(bass, n, {n["p"] - 12, n["p"], n["p"] + 12}))
+    def overtone(n, chord):
+        return any(n["p"] - m["p"] in (12, 19, 24) and level(own, m) - level(own, n) >= OVERTONE_DB for m in chord)
+    kept, counts = [], {"bleed": 0, "soft": 0, "confirmed": 0, "alone": 0, "added": 0, "theirs": 0, "overtone": 0, "faint": 0}
     for n in primary:
         if bleed(n): counts["bleed"] += 1; continue
+        if level(own, n) < typical - FAINT_DB: counts["faint"] += 1; continue
+        if theirs(n): counts["theirs"] += 1; continue
+        if overtone(n, [m for m in primary if m is not n and abs(m["t"] - n["t"]) < ONSET]): counts["overtone"] += 1; continue
         votes = sum(heard(o, n) for o in others)
         if others and votes == 0 and level(own, n) < typical - SOFT_DB: counts["soft"] += 1; continue
         counts["confirmed" if votes else "alone"] += 1
@@ -95,4 +115,5 @@ def run(args):
     print(f"comp-{part}.json: {len(kept)} notes from {len(primary)} of the primary model's"
           + (f" ({', '.join(f'{a:.0%}' for a in agree)} heard by each other model)" if others else "")
           + f"; {counts['confirmed']} confirmed, {counts['alone']} the primary's alone, {counts['added']} added from two others;"
-          f" dropped {counts['bleed']} as {args.rival or 'the other'} stem's bleed, {counts['soft']} soft and unconfirmed")
+          f" dropped {counts['bleed']} as {args.rival or 'the other'} stem's bleed, {counts['theirs']} as the soloist's or the bass's bleed,"
+          f" {counts['overtone']} overtones, {counts['faint']} too faint, {counts['soft']} soft and unconfirmed")
