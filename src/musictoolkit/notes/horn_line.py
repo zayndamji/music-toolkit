@@ -40,8 +40,9 @@ Then the checks a stem with another instrument's bleed in it needs (a guitar's c
   pYIN than the horn's own), its neighbours within 0.3 s (not across a rest). Where the stem sounds a pitch within two
   semitones of the neighbours' range within UNDER_DB (8 dB) of the note's, the note takes it (or the note before carries on, when it is that pitch); else it goes where
   pYIN is unsure (under 0.75) or basic-pitch doesn't hear it;
-- bleed in a rest: a note pYIN is unsure of (median probability under 0.5), or a quiet one it is not sure of (under
-  0.75 and BLEED_DB under the take's loud notes), that basic-pitch doesn't hear, goes.
+- bleed in a rest: a note pYIN is unsure of (median probability under 0.5), or a quiet one (BLEED_DB under the take's
+  loud notes) it is not sure of (under 0.75) or basic-pitch hears nothing at all near, that basic-pitch doesn't hear,
+  goes. pYIN is sure of a piano's clean note leaking into the stem, so its certainty can't clear a quiet one.
 - a gap: a basic-pitch note of 50 ms or more where the line is silent, while the stem's level is within RESCUE_DB of
   the take's loud notes and within an octave of the notes around it, is a note pYIN lost in a quick run ("rescued").
 With notes.json, each note says whether basic-pitch heard it ("bp": "same", "octave" for 12 semitones off, "other"
@@ -232,7 +233,7 @@ def run(args):
     out = []
     for n in notes:
         bp, _ = heard(n)
-        unsure = n["prob"] < 0.5 or (n["prob"] < 0.75 and n["db"] < loud - BLEED_DB)
+        unsure = n["prob"] < 0.5 or (n["db"] < loud - BLEED_DB and (n["prob"] < 0.75 or bp == "none"))
         if unsure and bp not in ("same", "-"): counts["bleed"] += 1; continue
         out.append(n)
     notes = out

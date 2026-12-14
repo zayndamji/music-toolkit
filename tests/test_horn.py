@@ -89,6 +89,18 @@ class HornTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual([n["p"] for n in self.ev.read("line.json")], [67, 64])
 
+    def test_quiet_bleed_pyin_is_sure_of(self):
+        # a piano's clean E4 leaking into the stem in a rest, 25 dB under the horn: pYIN is sure of it, basic-pitch hears nothing
+        seq = [67] * 100 + [0] * 30 + [64] * 30 + [0] * 30 + [65] * 100
+        self._track(290, seq, [67] * 100 + [67] * 30 + [64] * 30 + [65] * 30 + [65] * 100)
+        F = dict(np.load(os.path.join(self.d, "line-f0.npz")))
+        F["db"] = F["db"].astype(float); F["db"][130:160] = -45.0; F["db"][100:130] = -70.0; F["db"][160:190] = -70.0
+        np.savez_compressed(os.path.join(self.d, "line-f0.npz"), **{**F, "db": F["db"].astype(np.float32)})
+        self.ev.write("notes.json", [{"t": 1.0, "e": 1.58, "p": 67, "a": 0.8}, {"t": 2.1, "e": 2.68, "p": 65, "a": 0.8}])
+        code, out = quiet(["horn-line", "-e", self.d])
+        self.assertEqual(code, 0, out)
+        self.assertEqual([n["p"] for n in self.ev.read("line.json")], [67, 65])
+
     def test_quantize_and_perform_a_horn_line(self):
         pitches = [65, 69, 72, 75, 70, 74, 77, 68]
         line = [{"t": T0 + BEAT * k + 0.01, "e": T0 + BEAT * (k + 1) - 0.02, "p": p, "a": 0.5, "db": -20.0 + k,
