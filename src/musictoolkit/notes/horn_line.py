@@ -26,7 +26,9 @@ way). So:
 - a note shorter than 50 ms with no attack of its own goes (a slide's passing pitch), and the same pitch twice with
   no attack between is one note, as is a fragment under 0.1 s run straight into its own pitch (a split scoop);
 - each note sounds from its first frame to its last (its level falls 20 dB under its peak, the sound stops, or the
-  next note starts);
+  next note starts), and on while its own pitch's level in the stem stays within SUSTAIN_DB of its level over the note
+  (its 90th percentile), up to the next note: pYIN loses a held note where another instrument's bleed is louder (a
+  guitar alone under the horn), though the horn still sounds it;
 - "a": the note's level (the loudest frame in its first 150 ms), 0.05 to 1 on a scale where the take's median note
   is 0.5 and 20 dB is 0.5 more or less, for `quantize-line`'s choices; "db" the level itself, for `perform-line`.
 Then the checks a stem with another instrument's bleed in it needs (a guitar's chords under a saxophone):
@@ -76,6 +78,7 @@ MIN_NOTE = 0.05          # seconds: shorter notes without an attack are a slide'
 END_DB = 20.0            # a note's sound ends this far under its peak
 OCTAVE_DB = 3.0          # the other octave must sound this much louder in the stem to replace pYIN's
 HELD_DB = 6.0            # a held note still sounding within this of its level is still the note
+SUSTAIN_DB = 12.0        # a note carries on while its pitch stays this close to its level over the note
 BLEED_DB = 20.0          # a quiet note pYIN is unsure of sits this far under the take's loud notes
 UNDER = 9                # semitones under both neighbours that make a note suspect (bleed sits under the horn)
 UNDER_DB = 8.0           # ... the horn's pitch near the neighbours' sounding within this of it shows the horn is there
@@ -279,6 +282,15 @@ def run(args):
                 counts["under"] += 1; continue
         out.append(n)
     notes = out
+    # held on while its own pitch still sounds, up to the next note (pYIN lost it under another instrument's bleed)
+    for i, n in enumerate(notes):
+        if SEMI is None or not 0 <= n["p"] - SP0 < SEMI.shape[0] or n["k1"] <= n["k0"]: continue
+        row = SEMI[n["p"] - SP0]; own = float(np.percentile(row[n["k0"]:n["k1"] + 1], 90))
+        stop = notes[i + 1]["t"] if i + 1 < len(notes) else np.inf
+        k = n["k1"]
+        while k + 1 < len(T) and T[k + 1] < stop and row[k + 1] >= own - SUSTAIN_DB: k += 1
+        if k > n["k1"]:
+            n["k1"] = k; n["e"] = float(T[k]); n["dur"] = n["e"] - n["t"]; counts["sustained"] = counts.get("sustained", 0) + 1
     # a corrected note (bleed taken out of it) touching one of its own pitch is that note, as is the same pitch back after
     # a gap the bleed checks left (a piece of another instrument under a held note taken out), with no new onset
     out = []
@@ -316,4 +328,4 @@ def run(args):
     print(f"line.json: {len(notes)} notes, tuning {100 * tune:+.0f} cents, {sum(n['attack'] for n in notes)} attacked "
           f"({len(notes) - sum(n['attack'] for n in notes)} slurred); median length {np.median([n['e'] - n['t'] for n in notes]):.2f} s"
           + (f"; basic-pitch: " + ", ".join(f"{k} {v}" for k, v in sorted(bp_counts.items())) if BP is not None else "")
-          + f"; octave moved {counts['octave']}, held-note bleed {counts['held']}, low bleed {counts['under']}, rest bleed dropped {counts['bleed']}, rescued from basic-pitch {counts.get('rescued', 0)}")
+          + f"; octave moved {counts['octave']}, held-note bleed {counts['held']}, low bleed {counts['under']}, rest bleed dropped {counts['bleed']}, rescued from basic-pitch {counts.get('rescued', 0)}, held on {counts.get('sustained', 0)}")

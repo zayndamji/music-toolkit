@@ -89,6 +89,16 @@ class HornTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual([n["p"] for n in self.ev.read("line.json")], [67, 64])
 
+    def test_held_on_while_its_pitch_sounds(self):
+        # pYIN loses the held G4 for 40 frames (another instrument's bleed louder for it) while the stem still sounds G4
+        seq = [67] * 80 + [0] * 40 + [64] * 80
+        self._track(200, seq, [67] * 120 + [64] * 80)
+        code, out = quiet(["horn-line", "-e", self.d])
+        self.assertEqual(code, 0, out)
+        line = self.ev.read("line.json")
+        self.assertEqual([n["p"] for n in line], [67, 64])
+        self.assertGreater(line[0]["e"], 1.0 + 115 * 0.0058)                # on to the E4, not where pYIN lost it (frame 79)
+
     def test_quiet_bleed_pyin_is_sure_of(self):
         # a piano's clean E4 leaking into the stem in a rest, 25 dB under the horn: pYIN is sure of it, basic-pitch hears nothing
         seq = [67] * 100 + [0] * 30 + [64] * 30 + [0] * 30 + [65] * 100

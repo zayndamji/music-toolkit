@@ -24,6 +24,10 @@ Reads TUNEDIR/transcription.json:
         "comps": ["piano", "guitar"]                             the record's comping (`comp-part`'s comp-PART.json)
       }, ...
     },
+    "rests": {"drums": "stems/Song_drums.wav"},     optional: a band part the record has no transcription of, and its
+                                                     stem: the bars where the stem is silent (REST_DB under its loudest
+                                                     all bar) go into performance.json's "rests", where the band's
+                                                     own part sits out too (a drummer who comes in later)
     "sheet": [                                       the printed bars in order, as head-text lines
       {"text": "@Intro [Fm7] r/2."},                 a line written as is
       {"section": "<name>", "bars": [0, 0], "unlabel": true},   a section's bars (0 = its pickup bar), labels dropped
@@ -48,9 +52,15 @@ import re
 import tempfile
 
 from .. import cli
+import numpy as np
+
+from ..core.audio import load
+from ..core.chart import Layout
+from ..core.evidence import Evidence
 from ..core.formats import RECORD_PARTS
 from ..errors import InputError
 
+REST_DB = 40.0             # dB: a bar where a part's stem stays this far under its loudest is a rest for that part
 PRECISE = 0.07             # seconds: a horn's notes are written this close to where they were played (quantize-line --precise)
 
 COMMAND = "build-transcription"
@@ -77,6 +87,22 @@ def name_soloist(xml_path, chart_path):
                  rf"\1<part-name>{name}</part-name><part-abbreviation>{abbr}</part-abbreviation>", xml, count=1)
     with open(xml_path, "w") as f:
         f.write(xml)
+
+
+def silent_bars(stem, bars):
+    """The printed bars (from `bars`: [(printed, start, end)] in seconds) where the stem stays REST_DB under its loudest:
+    its level (RMS in 93 ms frames, 23 ms apart) at the bar's 95th percentile."""
+    SR, HOP = 11025, 256
+    y = load(stem, SR)
+    frames = np.lib.stride_tricks.sliding_window_view(np.pad(y, (0, 1024)), 1024)[::HOP]
+    db = 20 * np.log10(np.sqrt((frames.astype(np.float64) ** 2).mean(1)) + 1e-9)
+    db -= db.max()
+    t = np.arange(len(db)) * HOP / SR
+    out = []
+    for printed, a, b in bars:
+        m = (t >= a) & (t < b)
+        if m.any() and np.percentile(db[m], 95) < -REST_DB: out.append(printed)
+    return out
 
 
 def add_arguments(p):
@@ -179,6 +205,17 @@ def run(args):
         merged.pop(part, None)
         if any(part in p for p in parts.values()):
             merged[part] = sorted((n for p in parts.values() for n in p.get(part, [])), key=lambda n: (n["bar"], n["beat"]))
+    merged.pop("rests", None)
+    for part, stem in cfg.get("rests", {}).items():   # bars where a part the record has no transcription of is silent
+        if part not in RECORD_PARTS:
+            raise InputError(f'"rests" names {part!r}: one of {", ".join(RECORD_PARTS)}')
+        bars = []
+        for name, (first, a, b) in span.items():
+            s = sections[name]; lay = Layout(here(s["layout"])); g = Evidence(here(s["evidence"])).grid()
+            bars += [(first + k, float(g.time_of(lay.downbeat(k))), float(g.time_of(lay.downbeat(k + 1)))) for k in range(a, b + 1)]
+        quiet = silent_bars(here(stem), bars)
+        if quiet: merged.setdefault("rests", {})[part] = quiet
+        print(f"{part}: silent in the record in {len(quiet)} of {len(bars)} printed bars ({', '.join(map(str, quiet))})")
     os.makedirs(here("analysis"), exist_ok=True)
     with open(here("analysis/performance-sources.json"), "w") as f:
         json.dump({"notes": merged["notes"]}, f, separators=(",", ":"))
