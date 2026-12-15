@@ -131,7 +131,9 @@ to 9 above stay the same; the others change:
    aligned to the guitar, piano and bass; `--pin` where a chord's attack is clear), with `"smooth": false`. Sections
    either side share beats with `--pickup-from` and `--after-from`.
 5. **Build.** `"soloist": "horn"` on each section in `transcription.json`: the build quantizes `line.json` (repeats
-   within 0.12 beat are one note, not 0.3) and plays it with `perform-line`; no chord tones or left hand.
+   within 0.12 beat are one note, not 0.3; `--precise 0.07`: each note written within 70 ms of where it was played on
+   the simplest straight grid that does it, and ended where it stops sounding, with a rest after a breath of 0.2 s or
+   more) and plays it with `perform-line`; no chord tones or left hand.
 
 ## Modules
 

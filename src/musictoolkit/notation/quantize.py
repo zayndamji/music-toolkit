@@ -4,6 +4,11 @@ section labels.
 Each beat takes its own grid: eighths (the default, swung offbeats snap to the and), triplets (a note on
 the first third, or three notes), sixteenths (four notes), sextuplets (six), 32nds (eight) or 32nd triplets (twelve: a ballad's runs). Notes run to the next note unless a real
 gap (half a beat or more) leaves a rest. Spelling follows the chord and the key (`musictoolkit.core.chart.spell`).
+--precise SECONDS (a horn's line: the build passes PRECISE): each note is written where it was played, not where a
+swung eighth would put it. A beat takes the simplest grid (eighths, triplets, sixteenths, sextuplets, 32nds, 32nd
+triplets, all straight) that puts every note in it within SECONDS of its place, else the closest; and a note ends where
+it stops sounding, not at the next note, with a rest wherever the gap is REST_GAP seconds or more (its end takes a slot
+of its beat's grid like a note).
 A corrections file replaces whole bars with notes written by hand (bar 0 = the pickup bar; starts and lengths in beats
 from the barline). --bars: bars after the pickup bar, a whole number of choruses; --label names the first section
 when the line is one chorus (a head), else each chorus starts "Ch1", "Ch2"...
@@ -21,6 +26,8 @@ from ..core.formats import read_json
 from ..core.pitch import midi
 from ..errors import InputError
 
+REST_GAP = 0.2            # seconds: --precise writes a rest where a note stops sounding this long before the next
+
 COMMAND = "quantize-line"
 HELP = "Quantize a transcribed line onto its beat grid and write it in the melody text format"
 
@@ -33,6 +40,8 @@ def add_arguments(p):
     p.add_argument("--composed", help="melody text lines written by hand, appended after the transcribed bars")
     p.add_argument("--bars", type=int, help="bars after the pickup bar, a whole number of choruses (default one chorus)")
     p.add_argument("--label", help="the first section's label when the line is one chorus (default the layout's)")
+    p.add_argument("--precise", type=float, help="write each note within this many seconds of where it was played, and end it where "
+                   "it stops sounding (a horn: 0.07); default: swung eighths where they fit, notes held to the next")
     p.add_argument("--twin", type=float, default=0.3, help="the same pitch twice within this many beats is one note (default 0.3, for "
                    "the piano models' double detections; a horn line, whose repeats are tongued attacks, takes less)")
     add_evidence_argument(p)
@@ -77,8 +86,9 @@ def run(args):
     bs = np.array([r["b"] for r in rh]); dev = bs - np.round(bs)
     for r in rh:
         m = (np.abs(bs - r["b"]) < 12) & (np.abs(dev) < 0.2)
-        r["b"] = r["b"] - (float(np.median(dev[m])) if m.sum() >= 5 else 0.0)
-        r["be"] = sound_end(r)
+        off = float(np.median(dev[m])) if m.sum() >= 5 else 0.0
+        r["b"] = r["b"] - off
+        r["be"] = sound_end(r) - (off if args.precise else 0.0)
     NB = args.bars if args.bars is not None else lay.form_len   # bars after the pickup bar: the choruses transcribed
     bar_chords = lay.chords                          # [(beat, symbol)] for bar 0 (pickup) .. NB
     # beats from the pickup bar's first beat: each bar by its own length (a "2/4" bar is two beats)
@@ -95,44 +105,72 @@ def run(args):
     GRIDS = [("e", [0, .5], [0, .64], 0.0), ("t", [0, 1/3, 2/3], [0, 1/3, 2/3], 0.07), ("s", [0, .25, .5, .75], [0, .25, .5, .75], 0.12), ("x", SIX, SIX, 0.2),
              ("z", EIGHT, EIGHT, 0.3), ("w", TWELVE, TWELVE, 0.4)]   # 32nds and 32nd triplets: a ballad's runs, eight or twelve to a beat
     beats = {}
-    for r in rh:
-        b = r["b"] + P                      # beat 0 = the pickup bar's first beat
-        i = int(np.floor(b + 0.17)); f = max(0.0, b - i)
-        if 0 <= i < END: beats.setdefault(i, []).append({**r, "f": f})
-    events, grid_of, dropped = [], {}, 0
+    def seconds(i):                          # the length of beat i (from the pickup bar's first beat) in seconds
+        g = ev.grid(); return float(g.time_of(i - P + 1) - g.time_of(i - P))
+    def into_beat(b, n):
+        early = 0.17                         # a note up to this early is the next beat's ...
+        if args.precise:                     # ... precise: only as early as the tolerance (an anticipation is written so)
+            early = min(early, args.precise / max(seconds(int(np.floor(b + 0.17))), 1e-3))
+        i = int(np.floor(b + early)); f = max(0.0, b - i)
+        if 0 <= i < END: beats.setdefault(i, []).append({**n, "f": f})
+    for k, r in enumerate(rh):
+        r["id"] = k
+        into_beat(r["b"] + P, r)            # beat 0 = the pickup bar's first beat
+        # precise: where the note stops sounding REST_GAP before the next, its end takes a slot too (a rest follows)
+        if args.precise and (rh[k + 1]["t"] if k + 1 < len(rh) else np.inf) - r["e"] >= REST_GAP and r["be"] > r["b"]:
+            into_beat(r["be"] + P, {"p": None, "a": 0.0, "end_of": k})
+    events, grid_of, dropped, qend = [], {}, 0, {}
     for i, ns in sorted(beats.items()):
         ns = sorted(ns, key=lambda n: n["f"])
-        while len(ns) > 12:                  # more than twelve to a beat: drop the weakest
-            ns.remove(min(ns, key=lambda n: n["a"])); dropped += 1
+        while len(ns) > 12:                  # more than twelve to a beat: drop the weakest (an end before a note)
+            ns.remove(min(ns, key=lambda n: (n["p"] is not None, n["a"]))); dropped += 1
         best = None
-        for name, slots, targets, price in GRIDS:
-            if len(ns) > len(slots): continue
-            for pick in combinations(range(len(slots)), len(ns)):
-                cost = sum(abs(n["f"] - targets[k]) for n, k in zip(ns, pick)) / len(ns) + price
-                if best is None or cost < best[0]: best = (cost, slots, pick)
+        if args.precise:                     # the simplest straight grid with every note within --precise seconds
+            tol = args.precise / max(seconds(i), 1e-3)
+            for name, slots, _, price in GRIDS:
+                if len(ns) > len(slots): continue
+                # the notes choose the grid; an end (where a rest starts) takes the nearest free slot of it
+                fit = min(((max([abs(n["f"] - slots[k]) for n, k in zip(ns, pick) if n["p"] is not None] or [0.0]),
+                            sum(abs(n["f"] - slots[k]) * (1.0 if n["p"] is not None else 0.25) for n, k in zip(ns, pick)), pick)
+                           for pick in combinations(range(len(slots)), len(ns))), key=lambda c: (c[1], c[0]))
+                if fit[0] <= tol: best = (0, slots, fit[2]); break
+                cost = fit[1] / len(ns) + price / 4
+                if best is None or cost < best[0]: best = (cost, slots, fit[2])
+        else:
+            for name, slots, targets, price in GRIDS:
+                if len(ns) > len(slots): continue
+                for pick in combinations(range(len(slots)), len(ns)):
+                    cost = sum(abs(n["f"] - targets[k]) for n, k in zip(ns, pick)) / len(ns) + price
+                    if best is None or cost < best[0]: best = (cost, slots, pick)
         _, slots, pick = best
         grid_of[i] = slots
-        for n, k in zip(ns, pick): events.append([i + slots[k], n["p"], n["a"], n["be"] + P])
-    events.sort()
+        for n, k in zip(ns, pick):
+            if n["p"] is None: qend[n["end_of"]] = i + slots[k]
+            else: events.append([i + slots[k], n["p"], n["a"], n["be"] + P, n["id"]])
+    events.sort(key=lambda e: e[:4])
     fixed_end = {}
     for bar_s, spec in corr["bars"].items():
         bar = int(bar_s); b0 = start(bar)
         events = [e for e in events if not b0 <= e[0] < b0 + blen(bar)]
+        qend = {k: q for k, q in qend.items() if not b0 <= q < b0 + blen(bar)}
         for st, name, ln in spec["notes"]:
             en = round((st + ln) * 24) / 24; st = round(st * 24) / 24; ln = en - st   # onto the notation's 24ths (triplets written to 4 decimals, 32nds as eighths of a beat)
-            e = [b0 + st, midi(name), 1.0, b0 + st + ln]; events.append(e); fixed_end[round(b0 + st, 4)] = b0 + st + ln
+            e = [b0 + st, midi(name), 1.0, b0 + st + ln, None]; events.append(e); fixed_end[round(b0 + st, 4)] = b0 + st + ln
         for i in range(b0, b0 + blen(bar)):
             sts = [round(e[0] - i, 4) for e in events if i <= e[0] < i + 1]
             six = [k / 6 for k in range(6)]
             grid_of[i] = TWELVE if any(min(abs(x - k / 12) for k in (1, 5, 7, 11)) < 1e-3 for x in sts) else EIGHT if any(min(abs(x - k / 8) for k in (1, 3, 5, 7)) < 1e-3 for x in sts) else six if any(min(abs(x - k / 6) for k in (1, 5)) < 1e-3 for x in sts) else [0, 1/3, 2/3] if any(abs(x - 1/3) < 1e-3 or abs(x - 2/3) < 1e-3 for x in sts) else [0, .25, .5, .75] if any(abs(x - .25) < 1e-3 or abs(x - .75) < 1e-3 for x in sts) else [0, .5]
-    events.sort()
+    events.sort(key=lambda e: e[:4])
     # 2. durations: to the next note, or a rest when the note ends half a beat or more before it
     segs = []                                # (start, end, pitch or None)
-    for k, (st, p, a, be) in enumerate(events):
+    for k, (st, p, a, be, nid) in enumerate(events):
         nxt = events[k + 1][0] if k + 1 < len(events) else END
         end = nxt
         if round(st, 4) in fixed_end:
             segs.append((st, min(fixed_end[round(st, 4)], nxt), p)); continue
+        if args.precise:                     # to its own end where a rest follows, else on to the next note
+            q = qend.get(nid)
+            segs.append((st, min(q, nxt) if q is not None and q > st + 1e-6 else nxt, p)); continue
         if nxt - be >= 0.5:                  # a real gap: end on the eighth grid after the note's own end
             end = max(st + (1/3 if grid_of.get(int(st)) == [0, 1/3, 2/3] else .25 if grid_of.get(int(st)) == [0, .25, .5, .75] else .125 if grid_of.get(int(st)) == EIGHT else 1/12 if grid_of.get(int(st)) == TWELVE else .5), np.ceil(be * 2) / 2)
             end = min(end, nxt)

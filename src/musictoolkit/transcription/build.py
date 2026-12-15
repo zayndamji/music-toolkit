@@ -51,6 +51,8 @@ from .. import cli
 from ..core.formats import RECORD_PARTS
 from ..errors import InputError
 
+PRECISE = 0.07             # seconds: a horn's notes are written this close to where they were played (quantize-line --precise)
+
 COMMAND = "build-transcription"
 HELP = "Build a transcription's lead sheet and performance from its evidence and transcription.json"
 
@@ -109,7 +111,7 @@ def run(args):
             out = os.path.join(tmp, "s.txt")
             ev = here(s["evidence"])
             tool("quantize-line", os.path.join(ev, "line.json" if horn(s) else "rh-filled.json"), here(s["layout"]), "-o", out, "--corrections", here(s["corrections"]),
-                 "--bars", nb, *(["--label", s["label"]] if "label" in s else []), *(["--twin", 0.12] if horn(s) else []), "-e", ev)
+                 "--bars", nb, *(["--label", s["label"]] if "label" in s else []), *(["--twin", 0.12, "--precise", PRECISE] if horn(s) else []), "-e", ev)
             with open(out) as f:
                 text = f.read()
             ls = [l for l in text.split("\n") if l and not l.startswith("#") and not l.startswith(("key:", "time:", "per-line:"))]

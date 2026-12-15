@@ -123,6 +123,23 @@ class HornTest(unittest.TestCase):
         self.assertAlmostEqual((vels[-1] - vels[0]) * doc["dbPerVelocity"], 7.0, delta=0.5)
 
 
+    def test_precise_writes_where_played_and_held(self):
+        # 60 BPM: a short note and a breath, a late offbeat (a sixteenth, not the swung "and"), a long held note, a last note
+        self.ev.write("beats.json", {"pickup": [T0 - k for k in range(4, 0, -1)], "beats": [T0 + k for k in range(17)],
+                                     "after": [T0 + k for k in range(17, 21)]})
+        notes = [(0.0, 0.45, 65), (0.76, 1.0, 67), (1.0, 2.92, 69), (3.02, 3.4, 70)]
+        line = [{"t": T0 + b, "e": T0 + be, "p": p, "a": 0.5, "db": -20.0, "b": b, "be": be, "attack": True} for b, be, p in notes]
+        self.ev.write("line.json", line)
+        txt = os.path.join(self.d, "line.txt")
+        code, out = quiet(["quantize-line", os.path.join(self.d, "line.json"), self.layout, "-o", txt, "--bars", "4", "--twin", "0.12",
+                           "--precise", "0.07", "-e", self.d])
+        self.assertEqual(code, 0, out)
+        code, out = quiet(["text-to-musicxml", txt])
+        self.assertEqual(code, 0, out)
+        from musictoolkit.parts.perform import read_notated
+        got = [(n["pos"], n["len"], n["midi"]) for n in read_notated(os.path.join(self.d, "line.musicxml"), 2, 0)]
+        self.assertEqual(got, [(0.0, 0.5, 65), (0.75, 0.25, 67), (1.0, 2.0, 69), (3.0, 0.5, 70)])
+
 class RubatoTest(unittest.TestCase):
     def test_chords_found_where_they_are_played(self):
         chords = {"F7": [53, 57, 60, 63], "Bb7": [58, 62, 65, 68], "C7": [48, 52, 55, 58]}
