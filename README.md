@@ -29,6 +29,25 @@ curl -L -o ~/.cache/musictoolkit/piano.pth "https://zenodo.org/record/4034264/fi
 
 Demucs downloads its models to `~/.cache/torch` on first use, and BS-Roformer-SW to `~/.cache/musictoolkit/models` (667 MB; its weights have no clear license, so keep them for local use). No weights or audio are ever part of this repo.
 
+### More note models (optional)
+
+Transkun (piano), Xavier Riley's jazz models (FiloBass, FiloSax, guitar, piano) and ADTOF (drums) need other package versions, so they live in an environment of their own, `.venv-pilot`. This builds it from pinned versions and downloads Riley's five models to `~/.cache/musictoolkit-pilot/riley` (about 2 GB in all; `PYTHON` picks the Python 3.12):
+
+```bash
+note-models/setup.sh
+```
+
+Delete `.venv-pilot` whenever you like and run the script again to get it back. Each model writes MIDI, which `midi-to-notes` turns into evidence for `bass-line` and `comp-part`:
+
+```bash
+R=~/.cache/musictoolkit-pilot/riley
+.venv-pilot/bin/transkun PIANO.wav piano.mid --device mps
+.venv-pilot/bin/midi_transcription BASS.wav bass.mid --instrument bass --checkpoint $R/filobass_20000_iterations.pth
+.venv-pilot/bin/adtof --audio DRUMS.wav --out drums.mid
+```
+
+Riley's `piano.pth` loads only with `--instrument saxophone` (the name just picks the architecture). ADTOF's weights are for non-commercial use (CC BY-NC-SA 4.0).
+
 ## Use
 
 ```bash
